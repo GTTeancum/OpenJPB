@@ -97,8 +97,11 @@ cells that change for exactly one frame and return (`jpb_XboxFlashLog`:
 frame, cells, first cell, texture-resolve failures). Palace standing idle
 for 1,174 frames logged no flashes; in play it logs 2-3 cells at a time
 from saber and spark effects. On hardware both logs are written to
-`E:\OpenJPB-flicker.txt`, rewritten at most every 300 frames when new
-events arrive.
+`OpenJPB-flicker.txt` beside the XBE (falling back to `E:\` when that
+folder is read-only), rewritten at most every 300 frames when new events
+arrive. The debug monitor's `E:` is the devkit folder, not the partition
+root the title sees, so only the copy beside the XBE can be fetched
+remotely.
 
 **Council chamber.** The shipped game has no visible model for level 0;
 only collision, cameras, starts and four textures. A stand-in built from the
@@ -221,8 +224,19 @@ Evidence is under `test-artifacts/pad/` (native XEMU screenshots).
   `xbox-gpu.txt` test marker, which a retail disc would not carry.
   `xbox-software-renderer.txt` selects the old diagnostic renderer.
 - **Saves.** Options and campaign progress are written to
-  `E:\UDATA\<title id>\SAVEDATA0` and flushed to disk; they survive a
-  console reset. The license screen is not shown (it was accepted with the PC
+  `E:\UDATA\4f4a0001\SAVEDATA0` and flushed to disk; they survive a
+  console reset. The title ID `0x4F4A0001` ('OJ' 0001, not a retail
+  publisher code) replaces nxdk's shared default `0xFFFF0002`; the build
+  patches it into the XBE certificate after `cxbe` (`xbox/Makefile`,
+  `tools/patch_xbe_metadata.py`).
+- **Dashboard icon.** The PC icon (`src/port/jpb_pc_game.ico`) is the
+  title and save icon. `tools/build_dashboard_assets.py` converts it once
+  into `xbox/assets/` (needs the XDK `bundler.exe`); every build then
+  inserts the `$$XTINFO`, `$$XTIMAGE` and `$$XSIMAGE` sections
+  (`tools/insert_xbe_dashboard_assets.py`, from Perfect-Dark-X), and the
+  game copies the two images into its save folders on start-up. On a
+  debug-mode console the save folder appears over the debug monitor as
+  `V:\4f4a0001`, not under its `E:` (the devkit folder). The license screen is not shown (it was accepted with the PC
   copy). Main-menu Quit returns to the dashboard.
 - **Front end at 60 FPS.** Menu art and text are drawn by the GPU in the
   recovered panel/text order (`jpb_GameRuntimeSetTitleTextDrawRenderHook`);
