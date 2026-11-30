@@ -9,6 +9,7 @@ int jpb_XboxGpuInit(void);
 /* Release transient uploaded textures after a front-end/runtime owner ends.
  * Shutdown also releases pbkit so the Xbox video mode can be changed safely. */
 void jpb_XboxGpuGarbageCollect(void);
+void jpb_XboxGpuTrimTextures(unsigned max_age);
 void jpb_XboxGpuShutdown(void);
 const JPBSoftwareLevelMesh *jpb_XboxLoadLevel(const char *path);
 void jpb_XboxUnloadLevel(void);

@@ -33,8 +33,11 @@ typedef struct XboxTexture {
     unsigned source_width,source_height;
     int linear;
     int zero_rgb;
+    unsigned raw_bytes; /* counted in jpb_XboxRawTextureBytes */
+    unsigned last_used; /* texture_frame of the last draw */
 } XboxTexture;
 static XboxTexture textures[512];
+static unsigned texture_frame;
 static unsigned texture_count;
 static uint32_t *frontend_texture;
 static int frontend_texture_width,frontend_texture_height;
@@ -268,6 +271,14 @@ static uint32_t texture_control1(const XboxTexture *entry)
     uint32_t pitch=(entry->pitch+63u)&~63u;
     return (pitch?pitch:64u)<<16;
 }
+static unsigned texture_bucket(const uint32_t *source,unsigned width,
+    unsigned height)
+{
+    uintptr_t key=(uintptr_t)source>>4;
+    return (unsigned)(key^(key>>11)^width*2654435761u^
+        height*2246822519u)&1023u;
+}
+
 static XboxTexture *resolve_once(const JPBSoftwareTexture *texture,
     const char *world_name,int tile)
 {
@@ -291,9 +302,7 @@ static XboxTexture *resolve_once(const JPBSoftwareTexture *texture,
         if (world_name) ++jpb_XboxBc1CacheHits;
         return last_texture;
     }
-    uintptr_t key=(uintptr_t)source>>4;
-    unsigned bucket=(unsigned)(key^(key>>11)^width*2654435761u^
-        height*2246822519u)&1023u;
+    unsigned bucket=texture_bucket(source,width,height);
     while(texture_hash[bucket]){
         XboxTexture *cached=&textures[texture_hash[bucket]-1];
         if (cached->source == source && cached->source_width == width &&
@@ -346,7 +355,8 @@ static XboxTexture *resolve_once(const JPBSoftwareTexture *texture,
         ++jpb_XboxResolveFailures;
         return NULL;
     }
-    jpb_XboxRawTextureBytes+=entry->pitch*height;
+    entry->raw_bytes=entry->pitch*height;
+    jpb_XboxRawTextureBytes+=entry->raw_bytes;
     entry->zero_rgb=1;
     /* Opaque model and effect textures: the PC PixelShader.hlsl ignores
        texture alpha and discards black RGB. Carry that as alpha (black 0,
@@ -384,13 +394,58 @@ static XboxTexture *resolve(const JPBSoftwareTexture *texture,const char *world_
     int tile)
 {
     XboxTexture *entry=resolve_once(texture,world_name,tile);
-    if(entry || !texture_count ||
-       (jpb_XboxTextureFailure[0]!=2 && jpb_XboxTextureFailure[0]!=3))
-        return entry;
+    if(!entry && texture_count &&
+       (jpb_XboxTextureFailure[0]==2 || jpb_XboxTextureFailure[0]==3)){
+        flush_model_batch();
+        jpb_XboxGpuGarbageCollect();
+        ++jpb_XboxTextureEvictions;
+        entry=resolve_once(texture,world_name,tile);
+    }
+    if(entry)entry->last_used=texture_frame;
+    return entry;
+}
+
+/* Textures freed by jpb_XboxGpuTrimTextures (menu pictures no longer shown). */
+volatile unsigned jpb_XboxTextureTrimmed;
+
+/* Frees textures not drawn in the last max_age calls, so menu pictures go
+   once they leave the screen (e.g. character portraits scrolled past)
+   instead of staying until the next level load. Call between frames: it
+   waits for the GPU only when something is freed, then compacts the cache
+   and rebuilds its lookup table. */
+void jpb_XboxGpuTrimTextures(unsigned max_age)
+{
+    unsigned now=texture_frame++;
+    unsigned stale=0;
+    for(unsigned i=0;i<texture_count;++i)
+        if(now-textures[i].last_used>max_age)++stale;
+    if(!stale)return;
     flush_model_batch();
-    jpb_XboxGpuGarbageCollect();
-    ++jpb_XboxTextureEvictions;
-    return resolve_once(texture,world_name,tile);
+    while(pb_busy()){}
+    unsigned kept=0;
+    for(unsigned i=0;i<texture_count;++i){
+        if(now-textures[i].last_used>max_age){
+            if(textures[i].pixels)MmFreeContiguousMemory(textures[i].pixels);
+            jpb_XboxRawTextureBytes-=textures[i].raw_bytes;
+            ++jpb_XboxTextureTrimmed;
+            continue;
+        }
+        if(kept!=i)textures[kept]=textures[i];
+        ++kept;
+    }
+    memset(&textures[kept],0,(texture_count-kept)*sizeof(textures[0]));
+    texture_count=kept;
+    jpb_XboxTextureCount=kept;
+    memset(texture_hash,0,sizeof(texture_hash));
+    for(unsigned i=0;i<kept;++i){
+        unsigned bucket=texture_bucket(textures[i].source,
+            textures[i].source_width,textures[i].source_height);
+        while(texture_hash[bucket])bucket=(bucket+1)&1023u;
+        texture_hash[bucket]=(uint16_t)(i+1);
+    }
+    last_texture=NULL;
+    triangle_state_texture=NULL;
+    model_batch_texture=NULL;
 }
 
 void jpb_XboxGpuFaultInit(void);
