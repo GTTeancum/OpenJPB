@@ -24,7 +24,6 @@ Maintain both PC and Xbox builds with shared gameplay and Xbox-only code under `
 - [ ] Verify specific sound effects and remaining audio behavior through native capture and gameplay review. Level-one music and a named Obi-Wan saber swing match native AC97 output; level-two Marsh ambient music also matches. The 9,599-frame soak recorded 765 SFX plays with zero allocation failures. Remaining effect identities and listening quality remain open.
 
 - [ ] Hardware phase: verify the black band guard at 480i. Both halves are in: `guard_shown_buffer` and the local pbkit core (`xbox/src/pbkit_core.c`) that retires a frame only once scanout shows it. `OpenJPB-flicker.txt` beside the XBE logs held frames and pbkit deferrals.
-- [ ] Hardware phase: check the OpenJPB icon shows in the dashboard's game list and save manager.
 
 Current boot, diagnostics, and unresolved visual evidence: [Xbox port](../xbox/README.md).
 
