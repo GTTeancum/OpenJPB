@@ -31,6 +31,19 @@ static unsigned *index_starts;
 typedef struct ChunkBounds { float low[3], high[3]; } ChunkBounds;
 static ChunkBounds *bounds;
 static unsigned *bound_starts;
+/* Depth classification groups: each 252-index chunk is split into seven
+   groups of 36 indices (12 triangles), each with an integer bounding box
+   (floor/ceil of its positions) kept in cached memory. The resident vertices
+   are write-combined, so per-triangle CPU reads of them are very slow; the
+   group boxes let whole groups skip that test (Streets of Theed's high street
+   camera put nearly every chunk across the near or far plane). A group whose
+   positions do not fit in int16 gets an empty box (low > high) and is always
+   tested per triangle. Indexed (XLV v2) levels only. */
+#define JPB_LEVEL_GROUP_INDICES 36u
+#define JPB_LEVEL_GROUPS_PER_CHUNK (252u/JPB_LEVEL_GROUP_INDICES)
+typedef struct GroupBounds { int16_t low[3], high[3]; } GroupBounds;
+static GroupBounds *groups;
+static unsigned group_total;
 /* The game renderer is single-threaded. Prepare the six linear view-frustum
  * planes once per level pass, then test each chunk's most-inside AABB corner. */
 static float clip_planes[6][4];
@@ -60,14 +73,23 @@ void jpb_XboxLevelDecodeVertex(const JPBSoftwareLevelBatch *batch,
     out->uvScrollU=v->uvScrollU;out->uvScrollV=v->uvScrollV;
 }
 
+const float *jpb_XboxLevelVertexPosition(const JPBSoftwareLevelBatch *batch,
+    unsigned index)
+{
+    return packed_vertices
+        ? (const float *)&((const PackedLevelVertex *)batch->vertices)[index].position
+        : (const float *)&batch->vertices[index].position;
+}
+
 void jpb_XboxUnloadLevel(void)
 {
     /* The GPU may still be reading the vertex array of the last frame. */
     if (packed_vertices) while (pb_busy()) {}
     if (vertices) MmFreeContiguousMemory(vertices);
-    free(batches); free(names); free(bounds); free(bound_starts);
+    free(batches); free(names); free(bounds); free(bound_starts); free(groups);
     free(indices); free(index_starts);
     indices=NULL; index_starts=NULL; bounds=NULL; bound_starts=NULL;
+    groups=NULL; group_total=0;
     vertices=NULL; batches=NULL; names=NULL;
     memset(&mesh,0,sizeof(mesh));
     jpb_XboxLevelResidentVertexBytes=0;
@@ -118,6 +140,11 @@ const JPBSoftwareLevelMesh *jpb_XboxLoadLevel(const char *path)
     }
     bounds=calloc(header[4]/252+header[3],sizeof(*bounds));
     bound_starts=calloc(header[3],sizeof(*bound_starts));
+    if(indices) {
+        group_total=(header[4]/252+header[3])*JPB_LEVEL_GROUPS_PER_CHUNK;
+        groups=calloc(group_total,sizeof(*groups));
+        if(!groups)goto fail;
+    }
     if (!batches || !names || !vertices || !bounds || !bound_starts) goto fail;
     unsigned offset = 0;
     unsigned index_offset=0;
@@ -187,6 +214,36 @@ const JPBSoftwareLevelMesh *jpb_XboxLoadLevel(const char *path)
                     float value=position[axis];
                     if(!v || value<box->low[axis])box->low[axis]=value;
                     if(!v || value>box->high[axis])box->high[axis]=value;
+                }
+            }
+            if(groups) {
+                unsigned chunk=bound_count-1;
+                for(unsigned g=0;g*JPB_LEVEL_GROUP_INDICES<count;++g) {
+                    unsigned slot=chunk*JPB_LEVEL_GROUPS_PER_CHUNK+g;
+                    if(slot>=group_total)goto fail;
+                    GroupBounds *group=&groups[slot];
+                    float low[3],high[3];
+                    unsigned start=g*JPB_LEVEL_GROUP_INDICES;
+                    unsigned end=start+JPB_LEVEL_GROUP_INDICES;
+                    if(end>count)end=count;
+                    for(unsigned v=start;v<end;++v) {
+                        const float *position=(const float *)
+                            &((PackedLevelVertex *)vertices)[offset+indices[index_offset+first+v]];
+                        if(!packed_vertices)position=(const float *)
+                            &((JPBSoftwareLevelVertex *)vertices)[offset+indices[index_offset+first+v]];
+                        for(unsigned axis=0;axis<3;++axis) {
+                            if(v==start || position[axis]<low[axis])low[axis]=position[axis];
+                            if(v==start || position[axis]>high[axis])high[axis]=position[axis];
+                        }
+                    }
+                    int fits=1;
+                    for(unsigned axis=0;axis<3;++axis) {
+                        float lo=floorf(low[axis]),hi=ceilf(high[axis]);
+                        if(!(lo>=-32768.0f && hi<=32767.0f)){fits=0;break;}
+                        group->low[axis]=(int16_t)lo;group->high[axis]=(int16_t)hi;
+                    }
+                    if(!fits)
+                        for(unsigned axis=0;axis<3;++axis){group->low[axis]=1;group->high[axis]=0;}
                 }
             }
         }
@@ -319,6 +376,25 @@ int jpb_XboxLevelChunkVisible(unsigned batch, unsigned first)
          * cannot discard geometry that the original eight-corner test kept. */
         if(best < -0.01f)return 0;
     }
+    return 1;
+}
+
+int jpb_XboxLevelGroupDepthClass(unsigned batch, unsigned first, unsigned group)
+{
+    if(!groups || group>=JPB_LEVEL_GROUPS_PER_CHUNK)return 1;
+    unsigned slot=(bound_starts[batch]+first/252)*JPB_LEVEL_GROUPS_PER_CHUNK+group;
+    if(slot>=group_total)return 1;
+    const GroupBounds *box=&groups[slot];
+    if(box->low[0]>box->high[0])return 1;
+    float nearest=depth_plane[3],farthest=depth_plane[3];
+    for(unsigned axis=0;axis<3;++axis) {
+        float z=depth_plane[axis];
+        nearest+=z*(float)(z>=0.0f?box->low[axis]:box->high[axis]);
+        farthest+=z*(float)(z>=0.0f?box->high[axis]:box->low[axis]);
+    }
+    /* Margins keep borderline triangles on the exact per-triangle path. */
+    if(nearest>=1.01f && farthest<=9999.99f)return 0;
+    if(farthest<0.99f || nearest>10000.01f)return 2;
     return 1;
 }
 

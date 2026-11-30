@@ -4,7 +4,11 @@
 
 /* OpenJPB local copy of nxdk lib/pbkit/pbkit.c (commit
    fb5a9a7a58a431e8d70a9e7da87898059df376c0), linked ahead of libpbkit.lib's
-   pbkit.obj. One change, in pb_vbl_handler: a ready frame is retired only
+   pbkit.obj. Changes (each marked OpenJPB): pb_reset never gives up waiting
+   for Gpu Get; pb_init gives the depth surface its tile pitch and tiles the
+   colour buffers only when their pitch is a tile pitch (real NV2A limit
+   errors at 720 px); a PGRAPH error reports through gpu_fault.c and reboots
+   instead of halting in the DPC; and in pb_vbl_handler a ready frame is retired only
    once PCRTC_START shows it. The ISR writes PCRTC_START when VBlank fires,
    but the DPC can handle another VBlank without a matching ISR write and
    used to consume the queued frame without displaying it; the queue then
@@ -225,6 +229,11 @@ static NTAPI VOID pb_shutdown_notification_routine (PHAL_SHUTDOWN_REGISTRATION S
 
 
 
+
+/* OpenJPB: gpu_fault.c. */
+int jpb_XboxGpuFaultRaise(uint32_t nsource, uint32_t method, uint32_t data_low,
+    uint32_t data_high, uint32_t param_a, uint32_t param_b, uint32_t grclass,
+    uint32_t channel);
 
 /* OpenJPB: queued frames kept for a later VBlank because scanout had not
    switched to them yet. Read from thread context only. */
@@ -479,13 +488,30 @@ static DWORD pb_gr_handler(void)
 
                             if (pb_trace_mode==0) debugPrint("Report is accurate only if pb_trace_mode=1 (slower)\n");
 
-                            debugPrint("System halted\n");
+                            //OpenJPB: record the trap and let gpu_fault.c's
+                            //standby thread write a report and reboot. Spinning
+                            //here at DISPATCH_LEVEL (the DPC) also starved the
+                            //debug monitor, so every fault needed a power cycle.
+                            if (jpb_XboxGpuFaultRaise(nsource,trapped_address,DataLow,
+                                    VIDEOREG(NV_PGRAPH_TRAPPED_DATA_HIGH),
+                                    VIDEOREG(NV_PGRAPH_PARAMETER_A),
+                                    VIDEOREG(NV_PGRAPH_PARAMETER_B),
+                                    GrClass,trapped_ctx_id))
+                            {
+                                debugPrint("Rebooting\n");
+                                if (KeGetCurrentIrql()<DISPATCH_LEVEL)
+                                    while(1) Sleep(2000);
+                            }
+                            else
+                            {
+                                debugPrint("System halted\n");
 
-                            //calling XReboot() from here doesn't work well.
+                                //calling XReboot() from here doesn't work well.
 
-                            while(1) {
-                              Sleep(2000);
-                            };
+                                while(1) {
+                                  Sleep(2000);
+                                };
+                            }
                         }
                     }
                 }
@@ -3021,6 +3047,12 @@ int pb_init(void)
     //fully recover original values. Compression is aborted if the 16 dwords have
     //very different values (will occur at the edges of projected triangles).
 
+    //OpenJPB: the colour surface pitch (pb_FrameBuffersPitch) is the scan-out
+    //pitch and is not rounded to a tile pitch. A tile whose pitch differs from
+    //the surface pitch makes the GPU address the surface with the tile pitch,
+    //past the DMA limit set from the surface pitch (limit error on hardware;
+    //XEMU does not check). Tile the colour buffers only when the pitches match.
+    if (Pitch==pb_FrameBuffersPitch)
     pb_assign_tile( 0,              //int   tile_index,
             pb_FrameBuffersAddr&0x03FFFFFF, //DWORD tile_addr,
             FBSize,             //DWORD tile_size,
@@ -3048,6 +3080,14 @@ int pb_init(void)
             break;
         }
     }
+
+    //OpenJPB: the depth buffer is never scanned out, so its surface pitch is
+    //the tile pitch. Upstream kept the unrounded pitch (720 px: 0xB40 surface
+    //in a 0xC00 tile); the zeta DMA limit (height*pitch) was then smaller
+    //than the tiled addresses of the last rows, and a full-screen depth clear
+    //halted real hardware with "zeta buffer limit error". The allocation
+    //below is already Pitch*VSize.
+    pb_DepthStencilPitch=Pitch;
 
     Size=Pitch*VSize;
 

@@ -133,7 +133,7 @@ volatile float jpb_XboxWorldDebug[15];
    -1 placement failed, -2 player move failed; [1] placement; [2] boss
    energy; [3] player energy; [4] boss player slot; [5..7] boss position
    (physics slot [4]). A debugger writing
-   jpb_XboxBossKeepAlive=1 keeps player one's energy topped up. */
+   jpb_XboxBossKeepAlive=1 keeps both players' energy topped up (any level). */
 volatile int jpb_XboxBossTest[8]={0,-1,-1,-1,-1};
 volatile unsigned jpb_XboxBossKeepAlive;
 /* Test only: [0] gameMode [1] inMenuFlag [2] menu mode on top [3] GameState
@@ -930,8 +930,16 @@ static void run_gameplay(int marsh_smoke)
                 jpb_XboxBossAi[1]=runtime.enemy->currAIMode;
                 for(c=0;c<5;++c)jpb_XboxBossAi[2+c]=(int)runtime.enemy->counter[c];
             }
-            if(jpb_XboxBossKeepAlive && jpb_XboxBossTest[3]<60)
+        }
+        /* Test only (debugger-written, off by default): boss smoke and the
+           hardware soak keep player one alive in any level, and player two
+           while still in play (a dead or absent player is left alone, as
+           the PC test harness does). */
+        if(jpb_XboxBossKeepAlive){
+            if(game_gGetEnergy(0)<60)
                 (void)game_gSetEnergy(0,100);
+            if(game_gGetEnergy(1)>0 && game_gGetEnergy(1)<60)
+                (void)game_gSetEnergy(1,100);
         }
         jpb_XboxWorldDebug[12]=(float)gCamera.campos.vx;
         jpb_XboxWorldDebug[13]=(float)gCamera.campos.vy;

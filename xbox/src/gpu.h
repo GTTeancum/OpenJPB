@@ -21,6 +21,13 @@ int jpb_XboxLevelUsesPackedVertices(void);
 void jpb_XboxLevelDecodeVertex(const JPBSoftwareLevelBatch *, unsigned,
     JPBSoftwareLevelVertex *);
 int jpb_XboxLevelChunkNeedsDepthClip(unsigned batch, unsigned first);
+/* Depth class of 12-triangle group `group` (0..6) of a chunk: 0 all
+   vertices between the near and far planes, 2 wholly before the near or
+   beyond the far plane, 1 crossing or unknown (test per triangle). */
+/* Position (x, y, z floats) of a resident level vertex, without decoding
+   the rest of it (the vertices are write-combined: CPU reads are slow). */
+const float *jpb_XboxLevelVertexPosition(const JPBSoftwareLevelBatch *batch, unsigned index);
+int jpb_XboxLevelGroupDepthClass(unsigned batch, unsigned first, unsigned group);
 void jpb_XboxGpuBegin(void);
 /* After jpb_XboxGpuBegin: map screen/text draws from a width x height logical
  * canvas (the front end's 640x360) and select alpha-blended 2D state. */

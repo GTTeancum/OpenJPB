@@ -55,6 +55,23 @@ $(PROJECT_OBJS): NXDK_CXXFLAGS += -nostdlibinc -I../include -DJPB_XBOX=1 -O2 -fc
 NXDK_LDFLAGS += /opt:ref /map:build/OpenJPB.map
 include $(NXDK_DIR)/Makefile
 
+# Title ID 'OJ' 0001 (OpenJPB): cxbe leaves nxdk's shared default 0xFFFF0002,
+# which every nxdk homebrew uses for its E:\UDATA save folder. 'OJ' is not a
+# retail publisher code (xemu-project/xdb). Then insert the dashboard
+# sections ($$XTINFO, $$XTIMAGE, $$XSIMAGE: the PC icon, built from
+# src/port/jpb_pc_game.ico by tools/build_dashboard_assets.py). Both steps
+# come from Perfect-Dark-X. The stamp keeps them to once per cxbe output;
+# the inserter refuses an XBE that already has the sections.
+XBE_TITLE_ID = 0x4F4A0001
+DASHBOARD_ASSETS = assets/TitleInfo.txt assets/TitleImage.xbx assets/SaveImage.xbx
+all: $(OUTPUT_DIR)/dashboard.stamp
+$(OUTPUT_DIR)/dashboard.stamp: $(OUTPUT_DIR)/default.xbe $(DASHBOARD_ASSETS) tools/patch_xbe_metadata.py tools/insert_xbe_dashboard_assets.py
+	@echo "[ XBE META ] $<"
+	$(VE)python tools/patch_xbe_metadata.py --xbe $< --title-id $(XBE_TITLE_ID)
+	$(VE)python tools/insert_xbe_dashboard_assets.py --xbe $< --title-info assets/TitleInfo.txt --title-image assets/TitleImage.xbx --save-image assets/SaveImage.xbx
+	$(VE)cp assets/TitleImage.xbx assets/SaveImage.xbx $(OUTPUT_DIR)/
+	@touch $@
+
 src/fragment.inl: src/gpu.ps.cg $(FP20COMPILER)
 	$(CGC) -profile fp20 -o build/fragment.asm $<
 	$(FP20COMPILER) build/fragment.asm > $@

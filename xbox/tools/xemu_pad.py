@@ -20,9 +20,14 @@ Steps (each argument is one step):
   hmp COMMAND               raw XEMU monitor command (e.g. system_reset)
   p2 STEP                   apply a pad step to controller port 2
   off                       disable the remote pad (real controller resumes)
+
+With --xbox HOST (or XBOX_HOST set) the same steps drive a hardware console
+through its debug monitor (XBDM): reads use getmem2, writes setmem, and shot
+copies the scanned-out frame. Launch the title first with the XDK's xbreboot.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -125,6 +130,37 @@ class Gdb:
             pass
 
 
+class Console:
+    """Hardware backend: the same reads/writes over the console's debug
+    monitor (XBDM, tools/xbdm.py). Selected with --xbox HOST or XBOX_HOST.
+    Plays both the Monitor (words) and Gdb (write) roles."""
+
+    def __init__(self, host):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import xbdm
+        self.xbdm = xbdm
+        self.conn = xbdm.Xbdm(host)
+
+    def words(self, address, count=1):
+        try:
+            data = self.xbdm.read_memory(self.conn, address, 4 * count)
+        except RuntimeError:
+            return [None] * count
+        return [int.from_bytes(data[i:i + 4], 'little') for i in range(0, 4 * count, 4)]
+
+    def write(self, address, data):
+        status = self.conn.send(f'setmem addr=0x{address:x} data={data.hex()}')
+        if not status.startswith('200'):
+            raise RuntimeError(f'setmem 0x{address:x}: {status}')
+
+    def shot(self, path):
+        self.xbdm.screenshot(self.conn, str(path))
+        return path
+
+    def close(self):
+        self.conn.close()
+
+
 class Session:
     def __init__(self, args):
         self.args = args
@@ -132,13 +168,17 @@ class Session:
         for match in re.finditer(r'(?m)^\s+\d{4}:[\da-fA-F]+\s+_(\w+)\s+([\da-fA-F]{8,16})\b',
                                  args.map.read_text()):
             self.symbols.setdefault(match[1], int(match[2], 16))
-        self.monitor = Monitor(args.port)
-        self.gdb = Gdb(args.gdb_port)
+        if args.xbox:
+            self.monitor = self.gdb = Console(args.xbox)
+        else:
+            self.monitor = Monitor(args.port)
+            self.gdb = Gdb(args.gdb_port)
         self.pad = self.symbol('jpb_XboxRemotePad')
         self.player = 0
         self.state = [dict(buttons=0, stick=(0, 0), triggers=(0, 0)) for _ in range(2)]
-        config = (REPO / 'xbox/build/xemu/xemu.toml').read_text()
-        self.capture_dir = Path(re.search(r"(?m)^screenshot_dir\s*=\s*['\"]([^'\"]+)", config)[1])
+        if not args.xbox:
+            config = (REPO / 'xbox/build/xemu/xemu.toml').read_text()
+            self.capture_dir = Path(re.search(r"(?m)^screenshot_dir\s*=\s*['\"]([^'\"]+)", config)[1])
 
     def symbol(self, name):
         name, _, offset = name.partition('+')
@@ -170,7 +210,9 @@ class Session:
 
     def wait(self, frames):
         start = self.frame()
-        deadline = time.monotonic() + max(10, frames / 5)
+        # The frame counter pauses while films play and levels load/unload;
+        # on hardware (HDD reads, full-length films) that takes far longer.
+        deadline = time.monotonic() + max(120 if self.args.xbox else 10, frames / 5)
         while start is None:
             time.sleep(0.25)
             start = self.frame()
@@ -186,6 +228,9 @@ class Session:
         return value
 
     def shot(self, name):
+        if self.args.xbox:
+            self.args.out.mkdir(parents=True, exist_ok=True)
+            return self.gdb.shot(self.args.out / f'{name}.png')
         for attempt in range(3):
             result = subprocess.run([sys.executable, str(self.args.helper), '--pid', str(self.args.pid),
                                      '--xemu-exe', str(self.args.exe), '--screenshot-dir',
@@ -283,6 +328,8 @@ class Session:
             size = int(words[3]) if len(words) > 3 else 4
             self.gdb.write(address, (int(words[2], 0) & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
         elif op == 'hmp':
+            if self.args.xbox:
+                raise ValueError('hmp is XEMU only')
             self.monitor.sock.sendall((text.split(None, 1)[1] + "\n").encode())
             return self.monitor.response().strip()
         elif op == 'off':
@@ -303,9 +350,12 @@ def main():
     p.add_argument('--helper', type=Path,
                    default=Path('C:/Programming/GitHub/OpenJKDF2ogx/scripts/xbox/xemu_native_screenshot.py'))
     p.add_argument('--exe', type=Path, default=Path('C:/Games/Emulators/Xemu/xemu.exe'))
+    p.add_argument('--xbox', default=os.environ.get('XBOX_HOST'),
+                   help='drive a hardware console over XBDM at this address instead of XEMU '
+                        '(default: XBOX_HOST)')
     p.add_argument('steps', nargs='+')
     args = p.parse_args()
-    if args.pid is None:
+    if args.pid is None and not args.xbox:
         args.pid = int((REPO / 'xbox/build/xemu/pid.txt').read_text().strip())
     session = Session(args)
     try:

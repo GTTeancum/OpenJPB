@@ -22,6 +22,7 @@ extern FILE *jpb_XboxFopen(const char *path,const char *mode);
 #include <hal/debug.h>
 
 #define JPB_XBOX_PUSHBUFFER_SIZE (512u * 1024u)
+#define JPB_XBOX_PUSHBUFFER_MARGIN 40000u
 #define JPB_XBOX_MODEL_BC1 1
 #define JPB_XBOX_TRIANGLE_PROFILE 0
 #define MASK(mask, value) (((value) << (__builtin_ffs(mask)-1)) & (mask))
@@ -74,6 +75,16 @@ static unsigned submitted_batches, submitted_vertices;
 /* Level batches in the last frame: [0] in this pass, [1] rejected by the
    authored cull mesh, [2] outside the frustum, [3] submitted. */
 volatile unsigned jpb_XboxLevelDrawStats[4];
+/* Level draw cost in the last frame (diagnostic): [0] total us, [1] us in
+   the per-triangle near/far classification, [2] us in CPU-clipped draws,
+   [3] chunks drawn, [4] chunks needing the depth clip, [5] CPU-clipped
+   triangles, [6] vertices sent through the arrays. */
+volatile unsigned jpb_XboxLevelProfile[7];
+static uint64_t level_ticks[3];
+/* Diagnostic: 0 sends every triangle of a depth-crossing chunk through the
+   per-triangle test (the group shortcut off), for comparing frames. */
+volatile unsigned jpb_XboxLevelGroupTest=1;
+static unsigned level_counts[4];
 /* Diagnostic: bit n enables level pass n (poke through the monitor). */
 volatile unsigned jpb_XboxLevelPassMask=7;
 static int model_pass;
@@ -148,7 +159,10 @@ static void bounded_end(uint32_t *end)
 {
     unsigned used=(unsigned)(end-command_base)*sizeof(uint32_t);
     pb_end(end);
-    if(used>=JPB_XBOX_PUSHBUFFER_SIZE-16384) {
+    /* Same margin as the model flush: a model batch can open a block here
+       and write ~23 KB before its own check, and pbkit keeps only 8 KB of
+       slack past the buffer end. */
+    if(used>=JPB_XBOX_PUSHBUFFER_SIZE-JPB_XBOX_PUSHBUFFER_MARGIN) {
         jpb_XboxGpuStage=90;
         pb_reset();
         jpb_XboxGpuStage=91;
@@ -228,7 +242,10 @@ static int load_bc1_texture(XboxTexture *entry, const char *name, int model)
     entry->height=header.height;
     entry->format=JPB_TEXTURE_FORMAT_BASE|(NV097_SET_TEXTURE_FORMAT_COLOR_L_DXT1_A1R5G5B5<<8)|
         (1<<16)|(logw<<20)|(logh<<24);
-    entry->pitch=0;
+    /* Swizzled DXT1 does not use the pitch, but real NV2A rejects a zero
+       SET_TEXTURE_CONTROL1 pitch with an invalid-data error (XEMU accepts
+       it). Use the 64-byte-aligned size of one row of 4x4 blocks. */
+    entry->pitch=((header.width/4u)*8u+63u)&~63u;
     entry->linear=0;
     entry->zero_rgb=0;
     ++jpb_XboxBc1Loads;
@@ -241,6 +258,14 @@ static int load_bc1_texture(XboxTexture *entry, const char *name, int model)
    uploaded swizzled; the linear layout stays for effects, where it fixed the
    translucent card artifacts. */
 volatile unsigned jpb_XboxResolveFailures;
+/* SET_TEXTURE_CONTROL1 pitch. Real NV2A validates the value even for
+   swizzled and DXT1 layouts that ignore it (zero halts with an invalid-data
+   error); keep it non-zero and 64-byte aligned. Storage pitch is unchanged. */
+static uint32_t texture_control1(const XboxTexture *entry)
+{
+    uint32_t pitch=(entry->pitch+63u)&~63u;
+    return (pitch?pitch:64u)<<16;
+}
 static XboxTexture *resolve(const JPBSoftwareTexture *texture,const char *world_name,
     int tile)
 {
@@ -347,8 +372,11 @@ static XboxTexture *resolve(const JPBSoftwareTexture *texture,const char *world_
     return entry;
 }
 
+void jpb_XboxGpuFaultInit(void);
+
 int jpb_XboxGpuInit(void)
 {
+    jpb_XboxGpuFaultInit();
     memset(texture_hash,0,sizeof(texture_hash));
     texture_count=0;
     jpb_XboxTextureCount=0;
@@ -379,6 +407,11 @@ int jpb_XboxGpuInit(void)
     int result = pb_init();
     if (result) return result;
     uint32_t *p = pb_begin();
+    /* Every vertex attribute starts disabled as float, size 0 (the XDK and
+       nxdk samples do the same); pbkit leaves the zeroed context's UB_D3D. */
+    for (unsigned i = 0; i < 16; ++i)
+        p = pb_push1(p, NV097_SET_VERTEX_DATA_ARRAY_FORMAT + i * 4,
+            NV097_SET_VERTEX_DATA_ARRAY_FORMAT_TYPE_F);
     p = pb_push1(p, NV097_SET_TRANSFORM_PROGRAM_START, 0);
     p = pb_push1(p, NV097_SET_TRANSFORM_EXECUTION_MODE,
         MASK(NV097_SET_TRANSFORM_EXECUTION_MODE_MODE, NV097_SET_TRANSFORM_EXECUTION_MODE_MODE_PROGRAM) |
@@ -429,6 +462,14 @@ void jpb_XboxGpuBegin(void)
     jpb_XboxGpuStage=10;
     submitted_batches=submitted_vertices=0;
     memset((void *)jpb_XboxLevelDrawStats,0,sizeof(jpb_XboxLevelDrawStats));
+    {
+        uint64_t frequency=KeQueryPerformanceFrequency();
+        if(frequency)for(unsigned k=0;k<3;++k)
+            jpb_XboxLevelProfile[k]=(unsigned)(level_ticks[k]*1000000u/frequency);
+        memset(level_ticks,0,sizeof(level_ticks));
+        for(unsigned k=0;k<4;++k)jpb_XboxLevelProfile[3+k]=level_counts[k];
+        memset(level_counts,0,sizeof(level_counts));
+    }
     glow_triangles=0;
     model_triangle_ticks=effects_triangle_ticks=model_batch_ticks=0;
     command_resets=0;
@@ -600,7 +641,7 @@ static void guard_shown_buffer(void)
     }
 }
 
-/* Hardware copy of the flicker logs: rewrite E:/OpenJPB-flicker.txt when
+/* Hardware copy of the flicker logs: rewrite OpenJPB-flicker.txt when
    new events arrived, at most every 300 presented frames. */
 static void write_flicker_log(void)
 {
@@ -609,7 +650,10 @@ static void write_flicker_log(void)
     if((jpb_XboxFlashEvents==written_events &&
         jpb_XboxShownBufferHazards==written_hazards) ||
        presents-last_write<300)return;
-    FILE *log=fopen("E:\\OpenJPB-flicker.txt","wb");
+    /* Beside the XBE when writable (fetchable over the debug monitor),
+       else the root of E:. */
+    FILE *log=fopen("D:\\OpenJPB-flicker.txt","wb");
+    if(!log)log=fopen("E:\\OpenJPB-flicker.txt","wb");
     if(!log)return;
     last_write=presents;
     written_events=jpb_XboxFlashEvents;
@@ -736,11 +780,11 @@ static void flush_model_batch(void)
         p=pb_push1(p,NV097_SET_TRANSFORM_PROGRAM_START,0);
         p=pb_push2(p,NV097_SET_TEXTURE_OFFSET,
             (uint32_t)entry->pixels&0x03ffffff,entry->format);
-        p=pb_push1(p,NV097_SET_TEXTURE_CONTROL1,entry->pitch<<16);
+        p=pb_push1(p,NV097_SET_TEXTURE_CONTROL1,texture_control1(entry));
         p=pb_push1(p,NV097_SET_TEXTURE_IMAGE_RECT,
             (entry->width<<16)|entry->height);
         p=pb_push1(p,NV097_SET_TEXTURE_ADDRESS,
-            (sampler==TEXTURESAMPLER_LINEARCLAMP ||
+            (entry->linear || sampler==TEXTURESAMPLER_LINEARCLAMP ||
              sampler==TEXTURSAMPLER_POINTCLAMP)?0x00050505:0x00010101);
         p=pb_push1(p,NV097_SET_TEXTURE_CONTROL0,0x4003ffc0);
         p=pb_push1(p,NV097_SET_TEXTURE_FILTER,
@@ -794,8 +838,12 @@ static void flush_model_batch(void)
                 (address+offsets[i])&0x03ffffff);
         }
         p=pb_push1(p,NV097_SET_BEGIN_END,NV097_SET_BEGIN_END_OP_TRIANGLES);
-        p=pb_push1(p,0x40000000|NV097_DRAW_ARRAYS,
-            (model_batch_count-1)<<24);
+        /* DRAW_ARRAYS carries count-1 in 8 bits: at most 255 vertices per
+           call (a multiple of 3 keeps triangles whole). */
+        for(unsigned start=0;start<model_batch_count;start+=255){
+            unsigned n=model_batch_count-start; if(n>255)n=255;
+            p=pb_push1(p,0x40000000|NV097_DRAW_ARRAYS,((n-1)<<24)|start);
+        }
         p=pb_push1(p,NV097_SET_BEGIN_END,NV097_SET_BEGIN_END_OP_END);
     }else{
         p=pb_push1(p,NV097_SET_BEGIN_END,NV097_SET_BEGIN_END_OP_TRIANGLES);
@@ -846,12 +894,12 @@ static void flush_model_batch(void)
     ++model_command_batches;
     if(model_command_batches>=8 ||
        (unsigned)(p-command_base)*sizeof(uint32_t)>=
-           JPB_XBOX_PUSHBUFFER_SIZE-40000){
+           JPB_XBOX_PUSHBUFFER_SIZE-JPB_XBOX_PUSHBUFFER_MARGIN){
         pb_end(p);
         model_command_end=NULL;
         model_command_batches=0;
         if((unsigned)(p-command_base)*sizeof(uint32_t)>=
-           JPB_XBOX_PUSHBUFFER_SIZE-40000){
+           JPB_XBOX_PUSHBUFFER_SIZE-JPB_XBOX_PUSHBUFFER_MARGIN){
             pb_reset();
             command_base=NULL;
             ++command_resets;
@@ -1087,6 +1135,7 @@ int jpb_XboxGpuLevel(void *user, const JPBSoftwareLevelMesh *mesh, JPBLevelFbxMe
     jpb_XboxGpuLastPass=(unsigned)pass;
     (void)user;
     if (mesh) {
+        const uint64_t level_started=KeQueryPerformanceCounter();
         const int packed=jpb_XboxLevelUsesPackedVertices();
         if(mesh->levelIndex>=0 && mesh->levelIndex<JPB_LEVEL_NAME_COUNT)
             bc1_level_name=sLevelNames[mesh->levelIndex];
@@ -1173,12 +1222,16 @@ int jpb_XboxGpuLevel(void *user, const JPBSoftwareLevelMesh *mesh, JPBLevelFbxMe
             ++submitted_batches;
             p=pb_begin();
             p=pb_push2(p,NV097_SET_TEXTURE_OFFSET,(uint32_t)entry->pixels&0x03ffffff,entry->format);
-            p=pb_push1(p,NV097_SET_TEXTURE_CONTROL1,entry->pitch<<16);
+            p=pb_push1(p,NV097_SET_TEXTURE_CONTROL1,texture_control1(entry));
             p=pb_push1(p,NV097_SET_TRANSFORM_CONSTANT_LOAD,103);
             p=pb_push4f(p,NV097_SET_TRANSFORM_CONSTANT,
                 entry->linear?entry->width:1,texture_v_scale(entry),0,0);
             p=pb_push1(p,NV097_SET_TEXTURE_IMAGE_RECT,(entry->width<<16)|entry->height);
-            p=pb_push1(p,NV097_SET_TEXTURE_ADDRESS,0x00010101);
+            /* Linear (non-swizzled) textures only support clamp addressing on
+               real NV2A; wrap on one raises "object state invalid" at the
+               first draw (Palace's untextured batches use the linear 1x1
+               white texture). XEMU accepts it. */
+            p=pb_push1(p,NV097_SET_TEXTURE_ADDRESS,entry->linear?0x00050505:0x00010101);
             p=pb_push1(p,NV097_SET_TEXTURE_CONTROL0,0x4003ffc0);
             p=pb_push1(p,NV097_SET_TEXTURE_FILTER,0x02022000);
             pb_end(p);
@@ -1193,7 +1246,11 @@ int jpb_XboxGpuLevel(void *user, const JPBSoftwareLevelMesh *mesh, JPBLevelFbxMe
                 const uint16_t *draw_indices=indices;
                 unsigned draw_first=first,draw_count=count;
                 uint16_t kept[252];
+                ++level_counts[0];
                 if(jpb_XboxLevelChunkNeedsDepthClip(i,first)) {
+                    const uint64_t classify_started=KeQueryPerformanceCounter();
+                    uint64_t clipped_ticks=0;
+                    ++level_counts[1];
                     if(!indices) {
                         draw_clipped_level(batch,indices,first,count,view);
                         first+=count;
@@ -1205,12 +1262,26 @@ int jpb_XboxGpuLevel(void *user, const JPBSoftwareLevelMesh *mesh, JPBLevelFbxMe
                        and draw the rest through the vertex arrays (Palace
                        sent ~10k triangles a frame through the CPU path). */
                     unsigned kept_count=0;
+                    int group_class=1;
                     for(unsigned t=0;t<count;t+=3) {
+                        /* Whole 12-triangle groups inside or outside the
+                           depth range skip the per-triangle reads of the
+                           write-combined vertices (level.c). */
+                        if(t%36==0)group_class=jpb_XboxLevelGroupTest?
+                            jpb_XboxLevelGroupDepthClass(i,first,t/36):1;
+                        if(group_class==0) {
+                            kept[kept_count++]=indices[first+t];
+                            kept[kept_count++]=indices[first+t+1];
+                            kept[kept_count++]=indices[first+t+2];
+                            continue;
+                        }
+                        if(group_class==2)continue;
                         int inside=0,before=0,beyond=0;
                         for(unsigned k=0;k<3;++k) {
-                            JPBSoftwareLevelVertex vertex;
-                            jpb_XboxLevelDecodeVertex(batch,indices[first+t+k],&vertex);
-                            float d=level_depth(&vertex,view);
+                            const float *position=
+                                jpb_XboxLevelVertexPosition(batch,indices[first+t+k]);
+                            float d=position[0]*view->m[2][0]+position[1]*view->m[2][1]+
+                                position[2]*view->m[2][2]+view->t[2];
                             if(d<1.0f)++before;
                             else if(d>10000.0f)++beyond;
                             else ++inside;
@@ -1220,9 +1291,14 @@ int jpb_XboxGpuLevel(void *user, const JPBSoftwareLevelMesh *mesh, JPBLevelFbxMe
                             kept[kept_count++]=indices[first+t+1];
                             kept[kept_count++]=indices[first+t+2];
                         } else if(before!=3 && beyond!=3) {
+                            const uint64_t clip_started=KeQueryPerformanceCounter();
                             draw_clipped_level(batch,indices,first+t,3,view);
+                            clipped_ticks+=KeQueryPerformanceCounter()-clip_started;
+                            ++level_counts[2];
                         }
                     }
+                    level_ticks[2]+=clipped_ticks;
+                    level_ticks[1]+=KeQueryPerformanceCounter()-classify_started-clipped_ticks;
                     if(!kept_count) {
                         first+=count;
                         continue;
@@ -1230,6 +1306,7 @@ int jpb_XboxGpuLevel(void *user, const JPBSoftwareLevelMesh *mesh, JPBLevelFbxMe
                     draw_indices=kept;draw_first=0;draw_count=kept_count;
                 }
                 submitted_vertices+=draw_count;
+                level_counts[3]+=draw_count;
                 unsigned stride=packed?32:44;
                 uintptr_t base=(uintptr_t)batch->vertices+(indices?0:first)*stride;
                 static const unsigned attributes[4]={0,3,9,10};
@@ -1278,6 +1355,7 @@ int jpb_XboxGpuLevel(void *user, const JPBSoftwareLevelMesh *mesh, JPBLevelFbxMe
         }
         }
         jpb_XboxGpuStage=59;
+        level_ticks[0]+=KeQueryPerformanceCounter()-level_started;
         return JPB_SOFTWARE_RENDER_OK;
     }
     return jpb_SoftwareRenderJpxMaterializedToSink(world, view, fb, clear, resolver,
