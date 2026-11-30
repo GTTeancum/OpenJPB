@@ -258,6 +258,8 @@ static int load_bc1_texture(XboxTexture *entry, const char *name, int model)
    uploaded swizzled; the linear layout stays for effects, where it fixed the
    translucent card artifacts. */
 volatile unsigned jpb_XboxResolveFailures;
+/* Times the texture cache was emptied because an upload found no room. */
+volatile unsigned jpb_XboxTextureEvictions;
 /* SET_TEXTURE_CONTROL1 pitch. Real NV2A validates the value even for
    swizzled and DXT1 layouts that ignore it (zero halts with an invalid-data
    error); keep it non-zero and 64-byte aligned. Storage pitch is unchanged. */
@@ -266,8 +268,8 @@ static uint32_t texture_control1(const XboxTexture *entry)
     uint32_t pitch=(entry->pitch+63u)&~63u;
     return (pitch?pitch:64u)<<16;
 }
-static XboxTexture *resolve(const JPBSoftwareTexture *texture,const char *world_name,
-    int tile)
+static XboxTexture *resolve_once(const JPBSoftwareTexture *texture,
+    const char *world_name,int tile)
 {
     const uint32_t *source = texture ? texture->pixels : &white;
     unsigned width = texture ? texture->width : 1;
@@ -370,6 +372,25 @@ static XboxTexture *resolve(const JPBSoftwareTexture *texture,const char *world_
     jpb_XboxTextureCount=texture_count;
     last_texture=entry;
     return entry;
+}
+
+/* Uploads stay resident until the next level load or menu change. Browsing
+   the character roster loads every portrait it passes, which on 64 MB could
+   leave no contiguous memory for the next menu image and stop the front end
+   with "HUD quad failed". When an upload finds no room (or the cache is
+   full), finish everything already queued, empty the cache and try once
+   more; the textures still in use upload again as they are drawn. */
+static XboxTexture *resolve(const JPBSoftwareTexture *texture,const char *world_name,
+    int tile)
+{
+    XboxTexture *entry=resolve_once(texture,world_name,tile);
+    if(entry || !texture_count ||
+       (jpb_XboxTextureFailure[0]!=2 && jpb_XboxTextureFailure[0]!=3))
+        return entry;
+    flush_model_batch();
+    jpb_XboxGpuGarbageCollect();
+    ++jpb_XboxTextureEvictions;
+    return resolve_once(texture,world_name,tile);
 }
 
 void jpb_XboxGpuFaultInit(void);
