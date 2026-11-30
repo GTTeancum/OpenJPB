@@ -17,9 +17,10 @@ Implement the completed [shared package design](DLC_PACKAGE_DESIGN.md). Keep exi
 
 Maintain both PC and Xbox builds with shared gameplay and Xbox-only code under `xbox/`. Use nxdk, a separate copy of game assets, and XEMU at 2× resolution. Crowded-wave phase timing found about 3.9 ms of vertex transforms and 11.3 ms of face processing per frame; tested node-frustum rejection and inline transforms did not raise tick-aligned FPS. The next performance change must tackle face processing or GPU model submission at a broader level.
 
+- [ ] Hardware phase: confirm saves survive a power-off on the console. On hardware the save is written to `E:\UDATA\4f4a0001\SAVEDATA0` with the dashboard icons, and survives an in-game reset; a real power-off is the remaining unknown.
 - [ ] Bosses (PC and Xbox, shared logic): all eight spawn, fight and fall when their hit points are forced to zero (`xbox/tools/boss_smoke.py --finish`). No forced defeat sets the level-finish flag (`abGlobalBits[0]` bit 1, set by level scripts) within 1,200 frames. Whether a real kill, or walking on to an exit afterwards, ends each level needs a playthrough.
 - [ ] Xbox level play-throughs: all 15 levels load and play, but each has only been spot-checked, not played start to finish.
-- [ ] Live review on hardware or XEMU with a physical pad: menu flow, two-player co-op, movie audio.
+- [ ] Live review on hardware or XEMU with a physical pad: menu flow, two-player co-op, saves after power-off, movie audio.
 - [ ] Verify specific sound effects and remaining audio behavior through native capture and gameplay review. Level-one music and a named Obi-Wan saber swing match native AC97 output; level-two Marsh ambient music also matches. The 9,599-frame soak recorded 765 SFX plays with zero allocation failures. Remaining effect identities and listening quality remain open.
 
 - [ ] Hardware phase: verify the black band guard at 480i. Both halves are in: `guard_shown_buffer` and the local pbkit core (`xbox/src/pbkit_core.c`) that retires a frame only once scanout shows it. `OpenJPB-flicker.txt` beside the XBE logs held frames and pbkit deferrals.
