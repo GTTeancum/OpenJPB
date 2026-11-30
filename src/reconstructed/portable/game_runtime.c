@@ -1569,6 +1569,15 @@ static void *game_runtime_load_material_texture(
     int material_type,
     int16_t *width,
     int16_t *height);
+#if defined(JPB_XBOX)
+/* _FreeTexture releases a front-end picture back to the UI cache, as the
+   PC host's _FreeTexture does with its own texture store. */
+static void game_runtime_unload_material_texture(
+    void *user_data, void *texture);
+#define JPB_GAME_RUNTIME_UI_UNLOAD game_runtime_unload_material_texture
+#else
+#define JPB_GAME_RUNTIME_UI_UNLOAD NULL
+#endif
 static int game_runtime_preload_bmd_textures(
     JPBGameRuntimeTextureCache *cache,
     const JPBBmdView *view,
@@ -2987,25 +2996,32 @@ static int game_runtime_resolve_texture(
             return 1;
         }
     }
-    if (cache->textureCount >= cache->textureCapacity) {
-        fprintf(
-            stderr,
-            "texture_cache_full=(name=%s,count=%zu,capacity=%zu)\n",
-            texture_name,
-            cache->textureCount,
-            cache->textureCapacity);
-        return 0;
+    /* A slot released by game_runtime_unload_material_texture (empty
+     * name) is reused before the cache grows. */
+    for (index = 0; index < cache->textureCount; ++index) {
+        if (cache->textures[index].name[0] == '\0') break;
     }
-    entry = &cache->textures[cache->textureCount++];
+    if (index == cache->textureCount) {
+        if (cache->textureCount >= cache->textureCapacity) {
+            fprintf(
+                stderr,
+                "texture_cache_full=(name=%s,count=%zu,capacity=%zu)\n",
+                texture_name,
+                cache->textureCount,
+                cache->textureCapacity);
+            return 0;
+        }
+        ++cache->textureCount;
+    }
+    entry = &cache->textures[index];
     memset(entry, 0, sizeof(*entry));
     if (!game_runtime_load_texture(
             cache, entry, texture_name)) {
         memset(entry, 0, sizeof(*entry));
-        --cache->textureCount;
+        if (index + 1u == cache->textureCount) --cache->textureCount;
         return 0;
     }
-    entry->texture.descriptorIndex =
-        (int32_t)(cache->textureCount - 1u);
+    entry->texture.descriptorIndex = (int32_t)index;
     ++cache->loadedTextureCount;
     *texture = entry->texture;
     return 1;
@@ -3100,7 +3116,7 @@ static int game_runtime_load_cube_world(
     }
     jpb_TextureSetPlatformHooks(
         game_runtime_load_material_texture,
-        NULL,
+        JPB_GAME_RUNTIME_UI_UNLOAD,
         runtime->uiTextureCache);
     return 1;
 }
@@ -3146,7 +3162,7 @@ static int game_runtime_load_powerup_models(
     loaded = jpb_LoaderLoadPowerupModels();
     jpb_TextureSetPlatformHooks(
         game_runtime_load_material_texture,
-        NULL,
+        JPB_GAME_RUNTIME_UI_UNLOAD,
         runtime->uiTextureCache);
     return loaded == expected;
 }
@@ -3212,6 +3228,33 @@ static void *game_runtime_load_material_texture(
     }
     return NULL;
 }
+
+#if defined(JPB_XBOX)
+static void game_runtime_unload_material_texture(
+    void *user_data, void *texture)
+{
+    JPBGameRuntimeTextureCache *cache =
+        (JPBGameRuntimeTextureCache *)user_data;
+    size_t index;
+
+    if (cache == NULL || texture == NULL) return;
+    /* Only the cache registered now owns the texture; one from another
+     * cache is released when that cache is freed. */
+    for (index = 0; index < cache->textureCount; ++index) {
+        JPBGameRuntimeTexture *entry = &cache->textures[index];
+
+        if (&entry->texture != texture) continue;
+        free(entry->pixels);
+        free(entry->fileData);
+        memset(entry, 0, sizeof(*entry));
+        while (cache->textureCount > 0 &&
+               cache->textures[cache->textureCount - 1u].name[0] == '\0') {
+            --cache->textureCount;
+        }
+        return;
+    }
+}
+#endif
 
 static int16_t game_runtime_i16(float value)
 {
@@ -4063,7 +4106,7 @@ int jpb_GameRuntimeInitWithPlayerAssets(
     gFileNotFound = 0;
     jpb_TextureSetPlatformHooks(
         game_runtime_load_material_texture,
-        NULL,
+        JPB_GAME_RUNTIME_UI_UNLOAD,
         runtime->uiTextureCache);
     file_SetChunkLoadHooks(
         game_runtime_resolve_resource, NULL);
@@ -6391,7 +6434,7 @@ void jpb_GameRuntimeUseUiTextureCache(JPBGameRuntime *runtime)
 {
     if (runtime != NULL) {
         jpb_TextureSetPlatformHooks(game_runtime_load_material_texture,
-            NULL, runtime->uiTextureCache);
+            JPB_GAME_RUNTIME_UI_UNLOAD, runtime->uiTextureCache);
     }
 }
 
@@ -6425,7 +6468,7 @@ int jpb_GameRuntimeInitFrontend(JPBGameRuntime *runtime)
 
     jpb_TextureSetPlatformHooks(
         game_runtime_load_material_texture,
-        NULL,
+        JPB_GAME_RUNTIME_UI_UNLOAD,
         runtime->uiTextureCache);
     jpb_WHookSetDrawTextureHook(
         game_runtime_capture_draw_texture, runtime);

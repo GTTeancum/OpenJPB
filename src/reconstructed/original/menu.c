@@ -8917,6 +8917,109 @@ static int newMenu_AdjacentModel(
     return model;
 }
 
+/* Mod portraits and saber icons load on first draw and are not part of the
+ * front-end bank, so nothing released them: browsing the roster kept every
+ * one. A platform with little memory calls this between menu frames. While
+ * a character select is open it keeps each selecting player's character
+ * and `radius` neighbours either way loaded (loading the ones not yet
+ * loaded, so scrolling never waits on a load) and releases every other mod
+ * portrait and saber icon. Stock portraits belong to the front-end bank and
+ * stay; outside the window only the platform's own copy is dropped
+ * (releaseUpload). Outside character select only the chosen players'
+ * pictures stay. */
+static _Material *newMenu_LoadedMaterial(const char *filename)
+{
+    int index;
+
+    for (index = 0; index < JPB_TEXTURE_MATERIAL_CAPACITY; ++index) {
+        if (g_material[index].type != TT_FREE &&
+            g_material[index].texture != NULL &&
+            strcmp(g_material[index].filename, filename) == 0) {
+            return &g_material[index];
+        }
+    }
+    return NULL;
+}
+
+void jpb_MenuKeepCharacterPortraits(int selecting, int radius)
+{
+    enum { WINDOW = 2 * (2 * 4 + 1) };
+    int keep[WINDOW];
+    int keep_count = 0;
+    int players = GameStruct.NumPlayers == 2 ? 2 : 1;
+    int player;
+    int last = jpb_ModLastSelectable(LAST_PLAYABLE_MODEL);
+    int model;
+
+    if (radius > 4) radius = 4;
+    if (radius < 0) radius = 0;
+    for (player = 0; player < players; ++player) {
+        int type = player == 0 ? newMenu_playerSelectTypeP1
+                               : newMenu_playerSelectTypeP2;
+        int centre = GameStruct.ModelSelect[player];
+        int step;
+
+        keep[keep_count++] = centre;
+        if (!selecting) continue;
+        for (step = -1; step <= 1; step += 2) {
+            int neighbour = centre;
+            int distance;
+
+            for (distance = 0; distance < radius; ++distance) {
+                neighbour = newMenu_AdjacentModel(neighbour, step, type);
+                keep[keep_count++] = neighbour;
+            }
+        }
+    }
+    for (model = 0; model <= last; ++model) {
+        const JPBModCharacter *mod = jpb_ModCharacterById(model);
+        _Material *material;
+        int kept = 0;
+        int index;
+
+        int slot;
+
+        for (index = 0; index < keep_count; ++index) {
+            if (keep[index] == model) kept = 1;
+        }
+        if (mod == NULL) {
+            int texture = 201 + jedi_ConvertToTextIndex(model);
+
+            if (!kept && texture >= 0 &&
+                texture < (int)(sizeof(menuTextures) /
+                                sizeof(menuTextures[0])) &&
+                menuTextures[texture] != NULL &&
+                menuTextures[texture]->texture != NULL &&
+                jpb_menu_platform_hooks.releaseUpload != NULL) {
+                jpb_menu_platform_hooks.releaseUpload(
+                    menuTextures[texture]->texture,
+                    jpb_menu_platform_user_data);
+            }
+            continue;
+        }
+        if (mod->portrait[0] != '\0') {
+            material = newMenu_LoadedMaterial(mod->portrait);
+            if (kept) {
+                if (material == NULL && selecting) {
+                    (void)_LoadTexture((char *)mod->portrait,
+                                       TT_FRONT_PLAYER, 0);
+                }
+            } else if (material != NULL) {
+                _FreeTexture(material);
+                material->type = TT_FREE;
+            }
+        }
+        for (slot = 0; slot < 2 && !kept; ++slot) {
+            if (mod->saberIcons[slot][0] == '\0') continue;
+            material = newMenu_LoadedMaterial(mod->saberIcons[slot]);
+            if (material != NULL) {
+                _FreeTexture(material);
+                material->type = TT_FREE;
+            }
+        }
+    }
+}
+
 /* 0xD2740, 4470 bytes, local, 26 named locals
  * newMenu_DrawP1CharacterSelect
  * PDB type: void (int, unsigned long, int)

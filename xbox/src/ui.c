@@ -4,6 +4,8 @@
 #include "jpb/resources.h"
 #include "jpb/whook.h"
 #include "jpb/texture.h"
+#include "jpb/software_renderer.h"
+#include "gpu.h"
 #include "ui.h"
 #include "save.h"
 #include <xboxkrnl/xboxkrnl.h>
@@ -93,6 +95,12 @@ static void request_exit(void *user)
     HalReturnToFirmware(HalQuickRebootRoutine);
 }
 
+static void release_upload(void *texture,void *user)
+{
+    (void)user;
+    if(texture)jpb_XboxGpuReleaseTexture(((const JPBSoftwareTexture *)texture)->pixels);
+}
+
 int jpb_XboxUiInit(void)
 {
     JPBMenuPlatformHooks hooks={0};
@@ -103,6 +111,7 @@ int jpb_XboxUiInit(void)
     hooks.saveSettingsData=save_settings_data;
     hooks.activateItem=activate_item;
     hooks.requestExit=request_exit;
+    hooks.releaseUpload=release_upload;
     jpb_MenuSetPlatformHooks(&hooks,NULL);
     lastUsedInputType=1;
     return 1;

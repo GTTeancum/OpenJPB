@@ -34,10 +34,8 @@ typedef struct XboxTexture {
     int linear;
     int zero_rgb;
     unsigned raw_bytes; /* counted in jpb_XboxRawTextureBytes */
-    unsigned last_used; /* texture_frame of the last draw */
 } XboxTexture;
 static XboxTexture textures[512];
-static unsigned texture_frame;
 static unsigned texture_count;
 static uint32_t *frontend_texture;
 static int frontend_texture_width,frontend_texture_height;
@@ -401,33 +399,32 @@ static XboxTexture *resolve(const JPBSoftwareTexture *texture,const char *world_
         ++jpb_XboxTextureEvictions;
         entry=resolve_once(texture,world_name,tile);
     }
-    if(entry)entry->last_used=texture_frame;
     return entry;
 }
 
-/* Textures freed by jpb_XboxGpuTrimTextures (menu pictures no longer shown). */
-volatile unsigned jpb_XboxTextureTrimmed;
+/* Uploads freed because the game released their source picture. */
+volatile unsigned jpb_XboxTextureReleased;
 
-/* Frees textures not drawn in the last max_age calls, so menu pictures go
-   once they leave the screen (e.g. character portraits scrolled past)
-   instead of staying until the next level load. Call between frames: it
-   waits for the GPU only when something is freed, then compacts the cache
-   and rebuilds its lookup table. */
-void jpb_XboxGpuTrimTextures(unsigned max_age)
+/* The game is about to free the pixels behind one or more uploads (a menu
+   picture going out of use, _FreeTexture). Drop those uploads now: the cache
+   is keyed by the source address, so a later picture allocated at the same
+   address would otherwise draw with the old image. Waits for the GPU only
+   when an upload of these pixels exists. */
+void jpb_XboxGpuReleaseTexture(const void *pixels)
 {
-    unsigned now=texture_frame++;
-    unsigned stale=0;
+    unsigned found=0;
+    if(!pixels)return;
     for(unsigned i=0;i<texture_count;++i)
-        if(now-textures[i].last_used>max_age)++stale;
-    if(!stale)return;
+        if(textures[i].source==pixels)++found;
+    if(!found)return;
     flush_model_batch();
     while(pb_busy()){}
     unsigned kept=0;
     for(unsigned i=0;i<texture_count;++i){
-        if(now-textures[i].last_used>max_age){
+        if(textures[i].source==pixels){
             if(textures[i].pixels)MmFreeContiguousMemory(textures[i].pixels);
             jpb_XboxRawTextureBytes-=textures[i].raw_bytes;
-            ++jpb_XboxTextureTrimmed;
+            ++jpb_XboxTextureReleased;
             continue;
         }
         if(kept!=i)textures[kept]=textures[i];

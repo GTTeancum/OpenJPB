@@ -484,8 +484,9 @@ static void run_front_end(int *level_index, int *game_mode)
             DWORD present_started=GetTickCount();
             if(gpu_initialized){
                 jpb_XboxGpuPresent();
-                /* Menu pictures unused for about two seconds. */
-                jpb_XboxGpuTrimTextures(120);
+                /* Character select: keep the shown portraits and two
+                   either side decoded, release the rest. */
+                jpb_MenuKeepCharacterPortraits(mode==0x0e,2);
             }else{
                 jpb_XboxPresentSoftware(frontend_pixels,
                     JPB_XBOX_FRONTEND_WIDTH,JPB_XBOX_FRONTEND_HEIGHT,

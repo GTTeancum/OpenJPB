@@ -66,7 +66,16 @@ _Material *_LoadTexture(char *filename,TT_TEXTYPE type,unsigned long option){
     m->iw=w;m->ih=h;m->samplerType=jpb_TextureIsPartOfAtlas(filename)?TEXTURSAMPLER_POINTCLAMP:TEXTURESAMPLER_LINEARCLAMP;
     SetTextureColorOverride((int)(int8_t)LevelSelect,m);return m;
 }
-void _FreeTexture(_Material*m){texture_FreeMaterial(m);}
+/* As the PC host's _FreeTexture: release the picture itself (and its GPU
+   upload), not just the material slot. */
+void _FreeTexture(_Material*m){
+    if(m&&m->type!=TT_FREE&&m->texture){
+        jpb_XboxGpuReleaseTexture(((const JPBSoftwareTexture*)m->texture)->pixels);
+        jpb_TextureUnloadPlatformResource(m->texture);
+        m->texture=NULL;
+    }
+    texture_FreeMaterial(m);
+}
 void _ClearTextureCache(void){} /* g_material owns the cache, no second map. */
 void _StoreDescriptorHeapOffsetsEnd(void){}
 void _StoreDescriptorHeapOffsetsStart(void){}

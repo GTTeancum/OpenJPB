@@ -515,6 +515,9 @@ typedef struct JPBMenuPlatformHooks {
     void (*singleControllerFallback)(void *user_data);
     void (*openUrl)(const char *url, void *user_data);
     void (*requestExit)(void *user_data);
+    /* Optional: a front-end bank picture stays loaded but the platform may
+       drop its own copy (e.g. a GPU upload) until it is drawn again. */
+    void (*releaseUpload)(void *texture, void *user_data);
 } JPBMenuPlatformHooks;
 
 void jpb_MenuSetP1CharacterSelectDrawHook(
@@ -770,6 +773,7 @@ void menu_handleObjectiveMessage(void);
 void menu_enterPlayerCouncilMode(void);
 void menu_initGameover(void);
 void menu_initPlayerSelect(void);
+void jpb_MenuKeepCharacterPortraits(int selecting, int radius);
 void menu_setNumPlayers(unsigned num_players);
 void menu_setPlayer(unsigned player, unsigned model);
 void menu_setPointSeek(unsigned point_seek);
