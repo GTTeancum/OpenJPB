@@ -20,6 +20,11 @@ Steps (each argument is one step):
   hmp COMMAND               raw XEMU monitor command (e.g. system_reset)
   p2 STEP                   apply a pad step to controller port 2
   off                       disable the remote pad (real controller resumes)
+  keep                      leave the remote pads on when this run ends
+
+On a hardware console every run ends by turning both remote pads off, because
+a remote pad left on locks out the real controllers. Pass `keep` to carry held
+buttons into a later run.
 
 With --xbox HOST (or XBOX_HOST set) the same steps drive a hardware console
 through its debug monitor (XBDM): reads use getmem2, writes setmem, and shot
@@ -201,6 +206,16 @@ class Session:
     triggers = property(lambda self: self.state[self.player]['triggers'],
                         lambda self, v: self.state[self.player].__setitem__('triggers', v))
 
+    keep = False
+
+    def hand_back(self):
+        """Turns both remote pads off so the real controllers work again."""
+        saved = self.player
+        for self.player in range(len(self.state)):
+            self.buttons, self.stick, self.triggers = 0, (0, 0), (0, 0)
+            self.publish(0)
+        self.player = saved
+
     def publish(self, magic=MAGIC):
         x, y = (int(max(-1, min(1, v)) * 32767) & 0xffff for v in self.stick)
         lt, rt = (int(max(0, min(1, v)) * 255) for v in self.triggers)
@@ -335,6 +350,8 @@ class Session:
         elif op == 'off':
             self.buttons, self.stick, self.triggers = 0, (0, 0), (0, 0)
             self.publish(0)
+        elif op == 'keep':
+            self.keep = True
         else:
             raise ValueError(f'unknown step: {text}')
         return None
@@ -363,7 +380,11 @@ def main():
             result = session.step(step)
             print(json.dumps(dict(step=step, frame=session.frame(), result=result)), flush=True)
     finally:
-        session.gdb.close()
+        try:
+            if args.xbox and not session.keep:
+                session.hand_back()
+        finally:
+            session.gdb.close()
 
 
 if __name__ == '__main__':

@@ -171,5 +171,21 @@ def main():
     return 0
 
 
+def hand_back():
+    """A remote pad left on locks out the real controllers."""
+    try:
+        s = session()
+        try:
+            s.hand_back()
+        finally:
+            s.monitor.close()
+    except Exception as error:  # noqa: BLE001
+        print(f'could not turn the remote pads off: {error}', file=sys.stderr)
+
+
 if __name__ == '__main__':
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    finally:
+        if title_running():
+            hand_back()
