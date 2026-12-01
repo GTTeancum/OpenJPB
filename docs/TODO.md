@@ -19,7 +19,6 @@ Maintain both PC and Xbox builds with shared gameplay and Xbox-only code under `
 
 - [ ] Bosses (PC and Xbox, shared logic): all eight spawn, fight and fall when their hit points are forced to zero (`xbox/tools/boss_smoke.py --finish`). No forced defeat sets the level-finish flag (`abGlobalBits[0]` bit 1, set by level scripts) within 1,200 frames. Whether a real kill, or walking on to an exit afterwards, ends each level needs a playthrough.
 - [ ] Xbox level play-throughs: all 15 levels load and play, but each has only been spot-checked, not played start to finish.
-- [ ] Live review on hardware or XEMU with a physical pad: menu flow, two-player co-op, movie audio.
 - [ ] Verify specific sound effects and remaining audio behavior through native capture and gameplay review. Level-one music and a named Obi-Wan saber swing match native AC97 output; level-two Marsh ambient music also matches. The 9,599-frame soak recorded 765 SFX plays with zero allocation failures. Remaining effect identities and listening quality remain open.
 
 - [ ] Hardware phase: verify the black band guard at 480i. Both halves are in: `guard_shown_buffer` and the local pbkit core (`xbox/src/pbkit_core.c`) that retires a frame only once scanout shows it. `OpenJPB-flicker.txt` beside the XBE logs held frames and pbkit deferrals.
