@@ -1,4 +1,5 @@
 #include "movie.h"
+#include "trace.h"
 #include "audio.h"
 #include "gpu.h"
 #include "presentation.h"
@@ -247,6 +248,7 @@ int jpb_XboxMoviePlay(
     while(THEORAPLAY_isDecoding(decoder)||current||next||
           (has_audio&&!feed.done)){
         DWORD elapsed=GetTickCount()-play_started;
+        ++jpb_XboxHeartbeat;
         if(!ignore_input){
             int pressed=any_button_pressed();
             if(!pressed)input_armed=1;

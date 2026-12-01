@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "save.h"
+#include "trace.h"
 
 static char options_path[96];
 static char game_path[96];
@@ -147,8 +148,11 @@ int jpb_XboxSaveHasGame(void)
 void jpb_XboxSaveWriteGame(void)
 {
     if (!save_ready) return;
+    jpb_XboxTrace("save game begin");
     jpb_XboxSaveLastResult = jpb_SaveGameWriteFile(game_path);
+    jpb_XboxTrace("save game written %d", (int)jpb_XboxSaveLastResult);
     flush_path(game_path);
+    jpb_XboxTrace("save game flushed");
     if (jpb_XboxSaveLastResult == JPB_SAVE_OK) {
         valid_game_save = 1;
         ++jpb_XboxSaveWriteCount;

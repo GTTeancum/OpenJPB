@@ -28,6 +28,7 @@
 #include "audio.h"
 #include "movie.h"
 #include "ui.h"
+#include "trace.h"
 #include "save.h"
 #include "mods_xbox.h"
 #include <pbkit/pbkit.h>
@@ -231,6 +232,27 @@ static unsigned free_pages(void)
     return memory.AvailablePages;
 }
 
+extern volatile unsigned jpb_XboxTextureCount;
+extern volatile unsigned jpb_XboxRawTextureBytes;
+extern volatile unsigned jpb_XboxTextureEvictions;
+extern volatile unsigned jpb_XboxTextureReleased;
+extern volatile unsigned jpb_XboxResolveFailures;
+static void sample_heap(void);
+/* Test-only (trace marker): memory per traced frame. */
+static void trace_memory(const char *where,unsigned frame)
+{
+    unsigned free;
+    if(!jpb_XboxTraceEnabled())return;
+    free=free_pages();
+    sample_heap();
+    jpb_XboxTrace("%s %u mem free %u cache %u pool %u heap %u/%u KiB mapped %u "
+        "tex %u raw %u KiB evict %u released %u fail %u",where,frame,free,
+        jpb_XboxMmStats[3],jpb_XboxMmStats[4],jpb_XboxHeapKiB[1],
+        jpb_XboxHeapKiB[0],jpb_XboxHeapKiB[3],jpb_XboxTextureCount,
+        jpb_XboxRawTextureBytes>>10,jpb_XboxTextureEvictions,
+        jpb_XboxTextureReleased,jpb_XboxResolveFailures);
+}
+
 static int load_visual_level(const char *fbx_path, int level_index, void *user)
 {
     char path[512];
@@ -294,8 +316,12 @@ static void play_queued_movies(void)
     int flags;
     while(jpb_XboxUiTakeMovie(&movie,&flags)){
         JPBSoftwareFramebuffer fb=frontend_framebuffer();
+        int played;
         (void)flags;
-        if(!jpb_XboxMoviePlay(movie,&fb,gpu_initialized,frontend_smoke))
+        jpb_XboxTrace("movie %u begin",movie);
+        played=jpb_XboxMoviePlay(movie,&fb,gpu_initialized,frontend_smoke);
+        jpb_XboxTrace("movie %u end %d",movie,played);
+        if(!played)
             debugPrint("Movie %u failed; continuing\n",movie);
         if(gpu_initialized){
             /* Movies are the only GPU-mode user of these buffers. */
@@ -426,6 +452,7 @@ static void run_front_end(int *level_index, int *game_mode)
     for(;;){
         float axes[2]={0,0};
         unsigned mode=menuVars.menuMode[menuVars.menuModeSP&7u];
+        ++jpb_XboxHeartbeat;
         DWORD frontend_started;
         if(mode!=smoke_mode){
             smoke_mode=mode;
@@ -464,6 +491,12 @@ static void run_front_end(int *level_index, int *game_mode)
                 (size_t)JPB_XBOX_FRONTEND_WIDTH*
                 JPB_XBOX_FRONTEND_HEIGHT*sizeof(*frontend_pixels));
         }
+        if(frontend_frame<3000)
+        {
+            jpb_XboxTrace("fe %u mode %x score %u begin stack %u",frontend_frame,mode,
+                (unsigned)menuVars.scoreMode,jpb_XboxStackUsed());
+            trace_memory("fe",frontend_frame);
+        }
         jpb_XboxFrontendPhase=1;
         frontend_started=GetTickCount();
         result=jpb_GameRuntimeTitleFrame(&runtime,&frontend_fb);
@@ -480,6 +513,9 @@ static void run_front_end(int *level_index, int *game_mode)
             continue;
         }
         jpb_XboxFrontendPhase=4;
+        if(frontend_frame<3000)
+            jpb_XboxTrace("fe %u title %lu ms result %d",frontend_frame,
+                (unsigned long)jpb_XboxFrontendMs[0],result);
         {
             DWORD present_started=GetTickCount();
             if(gpu_initialized){
@@ -710,7 +746,9 @@ static void return_to_front_end(void)
 {
     int result;
     ++jpb_XboxSessionStats[1];
+    jpb_XboxTrace("results: release level");
     jpb_GameRuntimeShutdown(&runtime);
+    jpb_XboxTrace("results: runtime shut down");
     jpb_XboxUnloadLevel();
     menuTexLoaded=0;
     memset(menuTextures,0,sizeof(menuTextures));
@@ -718,13 +756,16 @@ static void return_to_front_end(void)
     if(gpu_initialized)jpb_XboxGpuGarbageCollect();
     dlmalloc_trim(0);
     jpb_XboxSessionPages[5]=free_pages();jpb_XboxSessionPool[5]=jpb_XboxMmStats[4];
+    jpb_XboxTrace("results: level released, free pages %u",free_pages());
     result=jpb_GameRuntimeInitFrontend(&runtime);
+    jpb_XboxTrace("results: front end runtime %d",result);
     if(result!=JPB_GAME_RUNTIME_OK)
         fatal("Front-end initialization failed %d: %s %s",result,
             jpb_GameRuntimeLastFailureStage(),
             jpb_GameRuntimeLastFailureDetail());
     _ClearTextureCache();
     menu_winLoadTextures();
+    jpb_XboxTrace("results: menu textures %d, free pages %u",menuTexLoaded,free_pages());
     if(!menuTexLoaded)fatal("Front-end texture restore failed");
     if(!jpb_XboxUiInit())fatal("Xbox UI platform initialization failed");
     set_title_render_hooks();
@@ -757,6 +798,11 @@ static void run_gameplay(int marsh_smoke)
         if (fixed_step_benchmark) frame_seconds = 1.0f / 60.0f;
         previous_frame_started = frame_started;
         jpb_XboxSmokeFrame=frame;
+        ++jpb_XboxHeartbeat;
+        if(frame%120==0){
+            jpb_XboxTrace("gameplay frame %u stack %u",frame,jpb_XboxStackUsed());
+            trace_memory("gameplay",frame);
+        }
         jpb_XboxFramePhase=1;
         if(jpb_XboxSaveRequest){
             jpb_XboxSaveRequest=0;
@@ -1028,7 +1074,14 @@ static void run_gameplay(int marsh_smoke)
                 (unsigned long)(GetTickCount() - started),
                 (unsigned long)controller_bits, runtime.player->currentMotion);
         }
-        if(gameplay_enters_score_mode() || gameplay_requests_title())return;
+        if(gameplay_enters_score_mode()){
+            jpb_XboxTrace("gameplay: score mode at frame %u",frame);
+            return;
+        }
+        if(gameplay_requests_title()){
+            jpb_XboxTrace("gameplay: title at frame %u",frame);
+            return;
+        }
     }
 }
 
@@ -1057,6 +1110,7 @@ int main(void)
         fixed_step_benchmark=tick_smoke=smoke=1;
     analog_smoke=marker_present("D:\\xbox-analog-smoke.txt");
     transparency_probe=marker_present("D:\\xbox-transparency-probe.txt");
+    jpb_XboxTraceInit();
     jpb_XboxStartupPhase=2;
     if (!XVideoSetMode(video_width, video_height, 32, REFRESH_DEFAULT)) {
         jpb_XboxVideoModeResult=0;

@@ -239,10 +239,59 @@ int jpb_XboxGpuFaultRaise(uint32_t nsource, uint32_t method, uint32_t data_low,
    switched to them yet. Read from thread context only. */
 volatile unsigned jpb_XboxPbkitDeferredSwaps;
 
+/* OpenJPB: every wait in the GPU interrupt path (ISR-queued DPC) is bounded.
+   An unbounded one spins at DISPATCH_LEVEL forever if the GPU wedges or an
+   interrupt cannot be cleared: no thread runs again, the debug monitor and
+   network die, and gpu_fault.c never gets to report or reboot. On a bound
+   the DPC records where and what (jpb_XboxGpuHang), disables the GPU
+   interrupt, raises a GPU fault and returns, so the standby thread writes
+   the report and reboots to the dashboard. About two million register reads
+   is on the order of a second; healthy waits are microseconds. */
+#define JPB_DPC_SPIN_LIMIT 2000000u
+/* [0] site, [1] PMC_INTR_0, [2] PGRAPH_INTR, [3] NSOURCE, [4] PGRAPH_STATUS,
+   [5] trapped address, [6] PFIFO DMA get, [7] PFIFO DMA put, [8] PFIFO
+   cache1 status, [9] PFIFO INTR_0. Host-readable over the debug monitor. */
+volatile uint32_t jpb_XboxGpuHang[10];
+static volatile int jpb_dpc_hung;
+
+static void jpb_dpc_hang(unsigned site)
+{
+    if (jpb_dpc_hung) return;
+    jpb_dpc_hung = 1;
+    jpb_XboxGpuHang[0] = site;
+    jpb_XboxGpuHang[1] = VIDEOREG(NV_PMC_INTR_0);
+    jpb_XboxGpuHang[2] = VIDEOREG(NV_PGRAPH_INTR);
+    jpb_XboxGpuHang[3] = VIDEOREG(NV_PGRAPH_NSOURCE);
+    jpb_XboxGpuHang[4] = VIDEOREG(NV_PGRAPH_STATUS);
+    jpb_XboxGpuHang[5] = VIDEOREG(NV_PGRAPH_TRAPPED_ADDR);
+    jpb_XboxGpuHang[6] = VIDEOREG(NV_PFIFO_CACHE1_DMA_GET);
+    jpb_XboxGpuHang[7] = VIDEOREG(NV_PFIFO_CACHE1_DMA_PUT);
+    jpb_XboxGpuHang[8] = VIDEOREG8(NV_PFIFO_CACHE1_STATUS);
+    jpb_XboxGpuHang[9] = VIDEOREG(NV_PFIFO_INTR_0);
+    VIDEOREG(NV_PMC_INTR_EN_0) = NV_PMC_INTR_EN_0_INTA_DISABLED;
+    (void)jpb_XboxGpuFaultRaise(0x474E4148u /* "HANG" */,
+        jpb_XboxGpuHang[5] & NV_PGRAPH_TRAPPED_ADDR_MTHD,
+        VIDEOREG(NV_PGRAPH_TRAPPED_DATA_LOW),
+        VIDEOREG(NV_PGRAPH_TRAPPED_DATA_HIGH),
+        VIDEOREG(NV_PGRAPH_PARAMETER_A), VIDEOREG(NV_PGRAPH_PARAMETER_B),
+        0, site);
+}
+
+#define JPB_DPC_WAIT(condition, site) do { \
+    unsigned jpb_spin_ = 0; \
+    while (!jpb_dpc_hung && (condition)) { \
+        if (++jpb_spin_ >= JPB_DPC_SPIN_LIMIT) { jpb_dpc_hang(site); break; } \
+    } \
+} while (0)
+
 //private functions
+void jpb_XboxStallCheck(void); /* OpenJPB: trace.c, test-only */
+
 static void pb_vbl_handler(void)
 {
     BYTE        old_color_addr; //important index to preserve if we are called from Dpc or Isr
+
+    jpb_XboxStallCheck(); //OpenJPB
 
     int     flag;
     int     next;
@@ -273,10 +322,14 @@ static void pb_vbl_handler(void)
         pb_BackBufferNxtVBL=next;
     }
 
-    do
     {
-        VIDEOREG(PCRTC_INTR)=PCRTC_INTR_VBLANK_RESET;
-    }while(VIDEOREG(NV_PMC_INTR_0)&NV_PMC_INTR_0_PCRTC_PENDING);
+        unsigned jpb_spin_=0; //OpenJPB: bounded
+        do
+        {
+            VIDEOREG(PCRTC_INTR)=PCRTC_INTR_VBLANK_RESET;
+            if (++jpb_spin_>=JPB_DPC_SPIN_LIMIT) { jpb_dpc_hang(7); break; }
+        }while(VIDEOREG(NV_PMC_INTR_0)&NV_PMC_INTR_0_PCRTC_PENDING);
+    }
 
     NtPulseEvent(pb_VBlankEvent, NULL);
 
@@ -379,7 +432,7 @@ static DWORD pb_gr_handler(void)
     {
         VIDEOREG(NV_PGRAPH_INTR)=NV_PGRAPH_INTR_CONTEXT_SWITCH_RESET;
 
-        while(VIDEOREG(NV_PGRAPH_STATUS));
+        JPB_DPC_WAIT(VIDEOREG(NV_PGRAPH_STATUS),2); //OpenJPB: bounded
 
         pb_load_gr_ctx(trapped_ctx_id);
     }
@@ -415,7 +468,7 @@ static DWORD pb_gr_handler(void)
         {
             if (status&NV_PGRAPH_INTR_MISSING_HW_PENDING)
             {
-                while(VIDEOREG(NV_PGRAPH_STATUS)) {};
+                JPB_DPC_WAIT(VIDEOREG(NV_PGRAPH_STATUS),3); //OpenJPB: bounded
             }
 
             if (nsource)
@@ -519,13 +572,14 @@ static DWORD pb_gr_handler(void)
 
             if (status&NV_PGRAPH_INTR_BUFFER_NOTIFY_PENDING)
             {
-                while (VIDEOREG(NV_PGRAPH_STATUS)) {};
+                JPB_DPC_WAIT(VIDEOREG(NV_PGRAPH_STATUS),4); //OpenJPB: bounded
             }
         }
     }
 
     VIDEOREG(NV_PGRAPH_FIFO)=NV_PGRAPH_FIFO_ACCESS_ENABLE;
 
+    if (jpb_dpc_hung) return 0; //OpenJPB: stop the DPC loop
     return VIDEOREG(NV_PGRAPH_INTR);
 }
 
@@ -619,6 +673,7 @@ static DWORD pb_fifo_handler(void)
     DWORD       pull;
     DWORD       get_address;
     int     skip_waiting;
+    unsigned jpb_fifo_spin=0; //OpenJPB: bounded
 
     skip_waiting=0;
 
@@ -703,12 +758,13 @@ static DWORD pb_fifo_handler(void)
                 break;
             }
 
+            if (++jpb_fifo_spin>=JPB_DPC_SPIN_LIMIT) { jpb_dpc_hang(5); skip_waiting=1; break; } //OpenJPB
         }while(VIDEOREG8(NV_PFIFO_CACHE1_STATUS)&NV_PFIFO_CACHE1_STATUS_LOW_MARK_EMPTY);
 
         if (skip_waiting==0)
         {
             //wait
-            while(VIDEOREG8(NV_PFIFO_CACHES)&NV_PFIFO_CACHES_DMA_SUSPEND_BUSY);
+            JPB_DPC_WAIT(VIDEOREG8(NV_PFIFO_CACHES)&NV_PFIFO_CACHES_DMA_SUSPEND_BUSY,6); //OpenJPB: bounded
             VIDEOREG(NV_PFIFO_CACHE1_DMA_PUSH)&=NV_PFIFO_CACHE1_DMA_PUSH_STATUS_RUNNING;
         }
     }
@@ -719,6 +775,7 @@ static DWORD pb_fifo_handler(void)
         VIDEOREG(NV_PFIFO_CACHES)=NV_PFIFO_CACHES_REASSIGN_ENABLED;
     }
 
+    if (jpb_dpc_hung) return 0; //OpenJPB: stop the DPC loop
     return VIDEOREG(NV_PFIFO_INTR_0)|(VIDEOREG(NV_PFIFO_DEBUG_0)&NV_PFIFO_DEBUG_0_CACHE_ERROR0_PENDING);
 }
 
@@ -813,10 +870,13 @@ static void __stdcall DPC(PKDPC Dpc, PVOID DeferredContext, PVOID SystemArgument
 
     DWORD           more;
     DWORD           status;
+    unsigned        jpb_rounds=0; //OpenJPB: bounded
 
     do
     {
         more=0;
+        if (jpb_dpc_hung) break;
+        if (++jpb_rounds>=100000u) { jpb_dpc_hang(1); break; }
         status=VIDEOREG(NV_PMC_INTR_0);
 
         if (status&NV_PMC_INTR_0_PTIMER_PENDING)
@@ -834,9 +894,10 @@ static void __stdcall DPC(PKDPC Dpc, PVOID DeferredContext, PVOID SystemArgument
 
         if (    (VIDEOREG8(NV_PVIDEO_INTR)&NV_PVIDEO_INTR_BUFFER_0_PENDING)||
             (status&NV_PMC_INTR_0_PVIDEO_PENDING)   ) VIDEOREG(NV_PVIDEO_INTR)=NV_PVIDEO_INTR_BUFFER_0_RESET;
-    }while(more);
+    }while(more && !jpb_dpc_hung);
 
-    VIDEOREG(NV_PMC_INTR_EN_0)=NV_PMC_INTR_EN_0_INTA_HARDWARE;
+    //OpenJPB: a hung GPU stays masked; gpu_fault.c reboots.
+    if (!jpb_dpc_hung) VIDEOREG(NV_PMC_INTR_EN_0)=NV_PMC_INTR_EN_0_INTA_HARDWARE;
 
     return;
 }

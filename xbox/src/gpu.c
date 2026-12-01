@@ -67,6 +67,8 @@ volatile unsigned jpb_XboxBc1Loads;
 volatile unsigned jpb_XboxBc1ModelLoads,jpb_XboxBc1ModelOpenFailures;
 volatile unsigned jpb_XboxBc1LastMaterialType;
 volatile unsigned jpb_XboxGpuStage;
+/* Test diagnostics: which wait-for-idle loop the main thread is in (0 none). */
+volatile unsigned jpb_XboxIdleWaitSite;
 /* Last texture upload refusal: reason (1 shape, 2 table full, 3 out of
    contiguous memory), width, height, material type. */
 volatile unsigned jpb_XboxTextureFailure[4];
@@ -418,7 +420,7 @@ void jpb_XboxGpuReleaseTexture(const void *pixels)
         if(textures[i].source==pixels)++found;
     if(!found)return;
     flush_model_batch();
-    while(pb_busy()){}
+    jpb_XboxIdleWaitSite=1;while(pb_busy()){}jpb_XboxIdleWaitSite=0;
     unsigned kept=0;
     for(unsigned i=0;i<texture_count;++i){
         if(textures[i].source==pixels){
@@ -831,7 +833,7 @@ static void flush_model_batch(void)
        model_array_count+model_batch_count>
            JPB_XBOX_MODEL_ARRAY_BYTES/sizeof(XboxModelArrayVertex)){
         commit_model_commands();
-        while(pb_busy()){}
+        jpb_XboxIdleWaitSite=2;while(pb_busy()){}jpb_XboxIdleWaitSite=0;
         ++jpb_XboxModelArrayWaits;
         model_array_count=0;
     }
@@ -985,7 +987,7 @@ static void flush_model_batch(void)
 
 void jpb_XboxGpuGarbageCollect(void)
 {
-    while(pb_busy()){}
+    jpb_XboxIdleWaitSite=3;while(pb_busy()){}jpb_XboxIdleWaitSite=0;
     for(unsigned i=0;i<texture_count;++i){
         if(textures[i].pixels)MmFreeContiguousMemory(textures[i].pixels);
     }
@@ -1006,7 +1008,7 @@ void jpb_XboxGpuGarbageCollect(void)
 void jpb_XboxGpuReleaseFrontendTexture(void)
 {
     if(frontend_texture){
-        while(pb_busy()){}
+        jpb_XboxIdleWaitSite=4;while(pb_busy()){}jpb_XboxIdleWaitSite=0;
         MmFreeContiguousMemory(frontend_texture);
         frontend_texture=NULL;
     }
@@ -1453,7 +1455,7 @@ int jpb_XboxGpuComposite(void *user, enum JPBGameRuntimeGameplayCompositeStage s
         fb->width>1024 || fb->height>768 ||
         output_mode.width<=0 || output_mode.height<=0)return 0;
     if(canvas_width!=fb->width || canvas_height!=fb->height){
-        while(pb_busy()){}
+        jpb_XboxIdleWaitSite=5;while(pb_busy()){}jpb_XboxIdleWaitSite=0;
         if(black)MmFreeContiguousMemory(black);
         if(gain)MmFreeContiguousMemory(gain);
         free(black_cpu);
@@ -1470,7 +1472,7 @@ int jpb_XboxGpuComposite(void *user, enum JPBGameRuntimeGameplayCompositeStage s
     if (!black || !gain || !black_cpu) return 0;
     if (stage!=JPB_GAMEPLAY_COMPOSITE_FINISH) {
         jpb_XboxGpuStage=80+(unsigned)stage;
-        while(pb_busy()) {}
+        jpb_XboxIdleWaitSite=6;while(pb_busy()){}jpb_XboxIdleWaitSite=0;
         jpb_XboxGpuStage=85+(unsigned)stage;
         for (unsigned y=0;y<(unsigned)fb->height;++y)
             for(unsigned x=0;x<(unsigned)fb->width;++x) {

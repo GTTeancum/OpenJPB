@@ -24,6 +24,18 @@
    [9] trapped channel id. */
 volatile uint32_t jpb_XboxGpuFault[10];
 
+/* pbkit_core.c: set when a bounded wait in the GPU interrupt path ran out
+   (nsource "HANG"); see jpb_dpc_hang. */
+extern volatile uint32_t jpb_XboxGpuHang[10];
+/* What the main thread was doing (gpu.c, main.c, movie.c). */
+extern volatile unsigned jpb_XboxGpuStage;
+extern volatile unsigned jpb_XboxIdleWaitSite;
+extern volatile unsigned jpb_XboxFramePhase;
+extern volatile unsigned jpb_XboxFrontendPhase;
+extern volatile unsigned jpb_XboxFrontendFrame;
+extern volatile unsigned jpb_XboxSmokeFrame;
+extern volatile unsigned jpb_XboxMovieState;
+
 static KEVENT fault_event;
 static int standby_started;
 
@@ -49,6 +61,21 @@ static void write_report(void)
         (unsigned long)jpb_XboxGpuFault[6], (unsigned long)jpb_XboxGpuFault[7],
         (unsigned long)jpb_XboxGpuFault[8], (unsigned long)jpb_XboxGpuFault[9],
         (unsigned long)jpb_XboxGpuFault[1]);
+    fprintf(file,
+        "hang_site=%lu pmc_intr=%08lx pgraph_intr=%08lx hang_nsource=%08lx "
+        "pgraph_status=%08lx trapped_addr=%08lx dma_get=%08lx dma_put=%08lx "
+        "cache1_status=%02lx pfifo_intr=%08lx\r\n",
+        (unsigned long)jpb_XboxGpuHang[0], (unsigned long)jpb_XboxGpuHang[1],
+        (unsigned long)jpb_XboxGpuHang[2], (unsigned long)jpb_XboxGpuHang[3],
+        (unsigned long)jpb_XboxGpuHang[4], (unsigned long)jpb_XboxGpuHang[5],
+        (unsigned long)jpb_XboxGpuHang[6], (unsigned long)jpb_XboxGpuHang[7],
+        (unsigned long)jpb_XboxGpuHang[8], (unsigned long)jpb_XboxGpuHang[9]);
+    fprintf(file,
+        "gpu_stage=%u idle_wait_site=%u frame_phase=%u frontend_phase=%u "
+        "frontend_frame=%u frame=%u movie_state=%u\r\n",
+        jpb_XboxGpuStage, jpb_XboxIdleWaitSite, jpb_XboxFramePhase,
+        jpb_XboxFrontendPhase, jpb_XboxFrontendFrame, jpb_XboxSmokeFrame,
+        jpb_XboxMovieState);
     fflush(file);
     fclose(file);
 }
