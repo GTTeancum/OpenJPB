@@ -797,11 +797,14 @@ Obi-Wan and the remaining droids as he moves. The earlier smoke's movement
 inputs occurred during the scripted hold and therefore did not test control.
 Combat in `build/xemu/controls-telemetry` registers seven damage events.
 
-The isolated Xbox asset copy now stages all 1,809 SFX WAVs as 48 kHz stereo
-PCM16. The Xbox audio adapter reads them directly into a fixed 2 MiB sample
-pool, avoiding SDL conversion allocations during play. The 1 MiB push-buffer
-smoke recorded 127 SFX plays and zero failures at frame 1,508. This does not
-prove that each effect has the right identity or audible mix.
+The isolated Xbox asset copy stages the mono SFX sources (all but one) as
+48 kHz 4-bit IMA ADPCM WAVs (blocks of 1,024 bytes) and the one stereo source
+as 48 kHz PCM16. The Xbox audio adapter reads each effect whole when its bank
+loads and the mixer decodes IMA ADPCM per voice, so playing a sound never
+reads the disc. A level's bank is about 1.5 MiB. (A small decoded-PCM cache
+used before this made effects arrive late: banks of 10 MiB re-read from the
+disc on every play.) Restage just the effects with
+`stage_assets.py --only sound/sfx`.
 
 `build/xemu/audio-1mb-sfxpool/analog-output.wav` is a 24.59-second native
 XEMU AC97 capture from the 1 MiB/audio-pool build, with 1,704,570 nonzero samples and
