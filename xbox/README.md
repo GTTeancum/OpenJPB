@@ -212,7 +212,31 @@ To add a character: put its PC package in a mods folder, run
 `python xbox/tools/stage_mods.py --mods <folder>`, and copy the output folder
 into the Xbox game's `mods\` directory (for XEMU, `build/staged-disc/mods`).
 `jpb_XboxSaveRequest` (test only, written through the debugger) saves the
-campaign at the next gameplay frame.
+campaign at the next gameplay frame. Such a save is taken mid-level, where
+`continueAble` is 0, so it does not offer Continue Game; a save from the
+results screen does.
+
+## nxdk library halts (2026-11-30)
+
+- **Wide-character functions.** nxdk declares `iswlower`, `towupper` and the
+  rest of `<wctype.h>`, but its xboxrt implementations are `assert(0)` stubs.
+  The shared text code's button tags (first reached by the results screen's
+  Combo Award) called them, and the console locked up on the first award of
+  any level finished with a score. `src/wctype_xbox.c` supplies all twelve
+  (ASCII, Latin-1, Latin Extended-A, basic Greek and Cyrillic).
+- **Failed asserts.** nxdk's assert disables interrupts and halts: no network,
+  no debug monitor, no in-game reset, only a power cycle. `src/assert_report.c`
+  replaces it: the message goes on screen and into `OpenJPB-assert.txt` beside
+  the XBE, then the console reboots to the dashboard after 15 seconds (below
+  DISPATCH_LEVEL; above it the message is shown and it halts).
+- **GPU interrupt waits.** Every wait in pbkit's GPU DPC is bounded
+  (`pbkit_core.c`, `JPB_DPC_SPIN_LIMIT`). A wedged GPU now raises a fault with
+  the stuck site in `OpenJPB-gpufault.txt` and reboots instead of spinning at
+  DISPATCH_LEVEL forever.
+- **Trace (test only).** With `xbox-trace.txt` beside the XBE, the title
+  writes `OpenJPB-trace.txt` (front-end frames, memory, stack depth, movies,
+  saves; flushed per line) and runs a watchdog that logs and reboots if the
+  main loop stalls. Remove the marker after use.
 
 ## XEMU playtest pass (2026-10-24, XEMU 0.8.139)
 
