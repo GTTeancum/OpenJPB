@@ -101,6 +101,12 @@ static void release_upload(void *texture,void *user)
     if(texture)jpb_XboxGpuReleaseTexture(((const JPBSoftwareTexture *)texture)->pixels);
 }
 
+static void prefetch_texture(void *texture,void *user)
+{
+    (void)user;
+    if(texture)(void)jpb_XboxUiTexturePixels((const JPBSoftwareTexture *)texture);
+}
+
 int jpb_XboxUiInit(void)
 {
     JPBMenuPlatformHooks hooks={0};
@@ -112,6 +118,7 @@ int jpb_XboxUiInit(void)
     hooks.activateItem=activate_item;
     hooks.requestExit=request_exit;
     hooks.releaseUpload=release_upload;
+    hooks.prefetchTexture=prefetch_texture;
     jpb_MenuSetPlatformHooks(&hooks,NULL);
     lastUsedInputType=1;
     return 1;

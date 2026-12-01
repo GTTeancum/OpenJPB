@@ -518,6 +518,9 @@ typedef struct JPBMenuPlatformHooks {
     /* Optional: a front-end bank picture stays loaded but the platform may
        drop its own copy (e.g. a GPU upload) until it is drawn again. */
     void (*releaseUpload)(void *texture, void *user_data);
+    /* Optional: make a picture ready to draw now (e.g. decode a deferred
+       image), so a screen never waits on it when it first appears. */
+    void (*prefetchTexture)(void *texture, void *user_data);
 } JPBMenuPlatformHooks;
 
 void jpb_MenuSetP1CharacterSelectDrawHook(

@@ -30,7 +30,17 @@ extern MemoryPool maMemoryBanks[MEMORY_POOL_COUNT];
 extern char mem_pool_0[0x20000];
 extern char mem_pool_1[0xAFC00];
 extern char mem_pool_2[0x180000];
+#if defined(JPB_XBOX)
+/* Xbox: pool 3a (bucket and world-mesh files) is allocated on first use.
+ * The Xbox loads levels through its own path and never reaches the two
+ * readers (bucketLoadBuk, InitJPX), so the 5 MiB is not held in the image.
+ * Until then bank 3 has no memory and refuses every allocation. */
+#define JPB_MEM_POOL_3A_BYTES 0x500000u
+char *jpb_MemoryPool3a(void);
+#define mem_pool_3a (jpb_MemoryPool3a())
+#else
 extern char mem_pool_3a[0x500000];
+#endif
 
 int memory_FlushMemoryPool(int type);
 int memory_InitMemoryPool(char *memory, uint32_t size, int type);

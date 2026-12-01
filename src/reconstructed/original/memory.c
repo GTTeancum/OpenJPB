@@ -29,7 +29,24 @@ MemoryPool maMemoryBanks[MEMORY_POOL_COUNT];
 char mem_pool_0[0x20000];
 char mem_pool_1[0xAFC00];
 char mem_pool_2[0x180000];
+#if defined(JPB_XBOX)
+char *jpb_MemoryPool3a(void)
+{
+    static char *pool;
+
+    if (pool == NULL) {
+        /* calloc: zeroed like the static array it replaces. */
+        pool = (char *)calloc(1, JPB_MEM_POOL_3A_BYTES);
+        if (pool == NULL) {
+            _Exit(1); /* as memory_fatal: no pool, no unbounded load */
+        }
+        memory_InitMemoryPool(pool, JPB_MEM_POOL_3A_BYTES >> 10, 3);
+    }
+    return pool;
+}
+#else
 char mem_pool_3a[0x500000];
+#endif
 
 static uint32_t memory_align_eight(uint32_t value)
 {
@@ -57,6 +74,12 @@ int memory_FlushMemoryPool(int type)
 {
     MemoryPool *pool = &maMemoryBanks[type];
 
+#if defined(JPB_XBOX)
+    /* Bank 3 not allocated yet (jpb_MemoryPool3a): nothing to flush. */
+    if (type == 3 && pool->pMemPool == NULL) {
+        return 0;
+    }
+#endif
     if (pool->pMemPool == NULL) {
         memory_fatal();
     }
@@ -91,7 +114,9 @@ int memory_InitMemorySystem(void)
     memory_InitMemoryPool(mem_pool_0, 0x80, 0);
     memory_InitMemoryPool(mem_pool_1, 0x2BF, 1);
     memory_InitMemoryPool(mem_pool_2, 0x600, 2);
+#if !defined(JPB_XBOX)
     memory_InitMemoryPool(mem_pool_3a, 0x1400, 3);
+#endif
     meminit();
     clearzerobss();
     return (int)(uintptr_t)mem_heapend;

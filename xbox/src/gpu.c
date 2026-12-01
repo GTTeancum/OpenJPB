@@ -282,7 +282,9 @@ static unsigned texture_bucket(const uint32_t *source,unsigned width,
 static XboxTexture *resolve_once(const JPBSoftwareTexture *texture,
     const char *world_name,int tile)
 {
-    const uint32_t *source = texture ? texture->pixels : &white;
+    /* Front-end images may still be undecoded; this decodes them on first
+       use and records the use for main.c's image budget. */
+    const uint32_t *source = texture ? jpb_XboxUiTexturePixels(texture) : &white;
     unsigned width = texture ? texture->width : 1;
     unsigned height = texture ? texture->height : 1;
     unsigned stride = texture ? texture->stridePixels : 1;
@@ -1751,8 +1753,13 @@ int jpb_XboxGpuHudScreenDraws(void *user,
             white_texture.samplerType=TEXTURESAMPLER_LINEARCLAMP;
             source=&white_texture;
         }
-        if(!source->pixels || !source->width || !source->height)continue;
-        texture=*source;
+        {
+            const uint32_t *pixels=source==&white_texture?source->pixels:
+                jpb_XboxUiTexturePixels(source);
+            if(!pixels || !source->width || !source->height)continue;
+            texture=*source;
+            texture.pixels=pixels;
+        }
         texture.materialType=2;
         if(left<0)left=0;
         if(top<0)top=0;

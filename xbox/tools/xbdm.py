@@ -303,7 +303,9 @@ def main():
             folder = xbe.rsplit("\\", 1)[0] + "\\"
             print(x.send('magicboot title="%s" directory="%s"' % (xbe, folder)))
         elif a.action == "shot":
-            print(screenshot(x, a.args[0]))
+            # optional size, e.g. `shot out.png 1280x720` for the 720p mode
+            size = (a.args[1] if len(a.args) > 1 else "720x480").lower().split("x")
+            print(screenshot(x, a.args[0], int(size[0]), int(size[1])))
         elif a.action == "reboot":
             print(x.send("reboot"))
         elif a.action == "cmd":

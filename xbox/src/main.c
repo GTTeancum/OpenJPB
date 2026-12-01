@@ -34,6 +34,25 @@
 #include <pbkit/pbkit.h>
 
 static JPBGameRuntime runtime;
+/* Front-end images are decoded on first draw (game_runtime deferred UI
+   cache). The clock advances once per presented frame; after each frame the
+   least recently drawn images beyond the budget are released, so menus hold
+   what recent screens drew instead of the whole 30 MB front-end bank. */
+#define JPB_XBOX_UI_IMAGE_BUDGET (10u*1024u*1024u)
+static uint32_t ui_texture_clock=1;
+volatile unsigned jpb_XboxUiImageKiB;
+const uint32_t *jpb_XboxUiTexturePixels(const JPBSoftwareTexture *texture)
+{
+    return jpb_GameRuntimeUiTexturePixels(&runtime,texture,ui_texture_clock);
+}
+static int gpu_initialized;
+static void trim_ui_images(void)
+{
+    jpb_XboxUiImageKiB=(unsigned)(jpb_GameRuntimeTrimUiTextures(&runtime,
+        JPB_XBOX_UI_IMAGE_BUDGET,ui_texture_clock,
+        gpu_initialized?jpb_XboxGpuReleaseTexture:NULL)>>10);
+    ++ui_texture_clock;
+}
 static uint32_t pixels[JPB_XBOX_CANVAS_WIDTH * JPB_XBOX_CANVAS_HEIGHT];
 /* 960x540 keeps menu text above the shared minimum point size, so its
    proportions match PC; the GPU draws it at the output resolution. */
@@ -162,7 +181,6 @@ static int boss_test_placement=-1;
 static char start_characters[2][96];
 
 /* Test markers read once at startup. */
-static int gpu_initialized;
 static int frontend_smoke;
 static int smoke, tick_smoke, fixed_step_benchmark, analog_smoke;
 static int transparency_probe;
@@ -199,6 +217,8 @@ extern int dlmallopt(int param, int value);
 /* KiB: [0] heap footprint, [1] in use, [2] free inside the heap,
    [3] directly mapped large blocks. */
 volatile unsigned jpb_XboxHeapKiB[4];
+/* Test tools: the video mode in use (width, height), for screenshots. */
+volatile unsigned jpb_XboxVideoSize[2];
 /* KiB of decoded CPU textures: world, player, enemy, UI, default caches. */
 volatile unsigned jpb_XboxTextureCacheKiB[5];
 /* Poke jpb_XboxCacheDumpRequest to 1 to list cached textures as text. */
@@ -211,6 +231,33 @@ static void sample_heap(void)
     jpb_XboxHeapKiB[1]=(unsigned)(info.uordblks>>10);
     jpb_XboxHeapKiB[2]=(unsigned)(info.fordblks>>10);
     jpb_XboxHeapKiB[3]=(unsigned)(info.hblkhd>>10);
+}
+
+/* Decoded CPU texture bytes per runtime cache, and on request a text list
+   of every cached texture (jpb_XboxCacheDump). Used in menus and gameplay. */
+static void sample_texture_caches(void)
+{
+    JPBGameRuntimeTextureCache *caches[5]={runtime.worldTextureCache,
+        runtime.textureCache,runtime.enemyTextureCache,
+        runtime.uiTextureCache,runtime.defaultTextureCache};
+    for(unsigned i=0;i<5;++i)jpb_XboxTextureCacheKiB[i]=
+        (unsigned)(jpb_GameRuntimeTextureCacheBytes(caches[i])>>10);
+    if(jpb_XboxCacheDumpRequest){
+        size_t used=0;
+        for(unsigned i=0;i<5;++i){
+            size_t w,h;
+            const char *name;
+            for(size_t e=0;(name=jpb_GameRuntimeTextureCacheEntry(
+                    caches[i],e,&w,&h))!=NULL;++e){
+                int n=snprintf(jpb_XboxCacheDump+used,
+                    sizeof(jpb_XboxCacheDump)-used,"%u %ux%u %s\n",
+                    i,(unsigned)w,(unsigned)h,name);
+                if(n<0||(size_t)n>=sizeof(jpb_XboxCacheDump)-used)break;
+                used+=(size_t)n;
+            }
+        }
+        jpb_XboxCacheDumpRequest=0;
+    }
 }
 
 /* Kernel memory breakdown at the last free_pages() call: available pages,
@@ -523,6 +570,7 @@ static void run_front_end(int *level_index, int *game_mode)
                 /* Character select: keep the shown portraits and two
                    either side decoded, release the rest. */
                 jpb_MenuKeepCharacterPortraits(mode==0x0e,2);
+                trim_ui_images();
             }else{
                 jpb_XboxPresentSoftware(frontend_pixels,
                     JPB_XBOX_FRONTEND_WIDTH,JPB_XBOX_FRONTEND_HEIGHT,
@@ -532,7 +580,7 @@ static void run_front_end(int *level_index, int *game_mode)
         }
         jpb_XboxAudioPump();
         jpb_XboxFrontendMs[2]=GetTickCount()-frontend_started;
-        if((frontend_frame&31u)==0){jpb_XboxFrontendFreePages=free_pages();sample_heap();}
+        if((frontend_frame&31u)==0){jpb_XboxFrontendFreePages=free_pages();sample_heap();sample_texture_caches();}
         ++frontend_frame;
         if(front_end_requests_gameplay(level_index,game_mode))return;
         {
@@ -811,29 +859,7 @@ static void run_gameplay(int marsh_smoke)
         if(frame%30==0) {
             jpb_XboxFreePages=free_pages();
             sample_heap();
-            {
-                JPBGameRuntimeTextureCache *caches[5]={runtime.worldTextureCache,
-                    runtime.textureCache,runtime.enemyTextureCache,
-                    runtime.uiTextureCache,runtime.defaultTextureCache};
-                for(unsigned i=0;i<5;++i)jpb_XboxTextureCacheKiB[i]=
-                    (unsigned)(jpb_GameRuntimeTextureCacheBytes(caches[i])>>10);
-                if(jpb_XboxCacheDumpRequest){
-                    size_t used=0;
-                    for(unsigned i=0;i<5;++i){
-                        size_t w,h;
-                        const char *name;
-                        for(size_t e=0;(name=jpb_GameRuntimeTextureCacheEntry(
-                                caches[i],e,&w,&h))!=NULL;++e){
-                            int n=snprintf(jpb_XboxCacheDump+used,
-                                sizeof(jpb_XboxCacheDump)-used,"%u %ux%u %s\n",
-                                i,(unsigned)w,(unsigned)h,name);
-                            if(n<0||(size_t)n>=sizeof(jpb_XboxCacheDump)-used)break;
-                            used+=(size_t)n;
-                        }
-                    }
-                    jpb_XboxCacheDumpRequest=0;
-                }
-            }
+            sample_texture_caches();
             jpb_XboxEnemyClasses=(unsigned)runtime.enemyLoadedClassCount;
         }
         jpb_XboxAudioPump();
@@ -1003,6 +1029,7 @@ static void run_gameplay(int marsh_smoke)
                 controller_bits, runtime.player->currentMotion);
             if (smoke) jpb_XboxGpuProfile(&runtime);
             jpb_XboxGpuPresent();
+            trim_ui_images();
             jpb_XboxPresentMs=GetTickCount()-present_started;
             jpb_XboxFramePhase=5;
         }
@@ -1098,7 +1125,13 @@ int main(void)
        after a few levels that contiguous GPU allocations cannot use. */
     dlmallopt(JPB_M_MMAP_THRESHOLD,64*1024);
     jpb_XboxStartupPhase=1;
-    if(marker_present("D:\\xbox-720p.txt")){video_width=1280;video_height=720;}
+    /* 720p when the console's video settings allow it (dashboard "720p"
+       with component/HD cables); otherwise 480p, or 480i where 480p is off
+       (XVideoSetMode picks the interlaced mode itself). Test markers force
+       either size. */
+    if((XVideoGetEncoderSettings()&VIDEO_MODE_720P)||
+       marker_present("D:\\xbox-720p.txt")){video_width=1280;video_height=720;}
+    if(marker_present("D:\\xbox-480p.txt")){video_width=720;video_height=480;}
     skip_frontend=marker_present("D:\\xbox-skip-frontend.txt");
     frontend_smoke=marker_present("D:\\xbox-ui-smoke.txt");
     title_smoke=marker_present("D:\\xbox-title-smoke.txt");
@@ -1123,6 +1156,8 @@ int main(void)
     } else {
         jpb_XboxVideoModeResult=1;
     }
+    jpb_XboxVideoSize[0]=(unsigned)video_width;
+    jpb_XboxVideoSize[1]=(unsigned)video_height;
     jpb_XboxStartupPhase=3;
     if (!jpb_XboxMemorySelfTest())fatal("Xbox memory boundary self-test FAILED");
     jpb_XboxStartupPhase=4;

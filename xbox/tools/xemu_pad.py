@@ -158,8 +158,8 @@ class Console:
         if not status.startswith('200'):
             raise RuntimeError(f'setmem 0x{address:x}: {status}')
 
-    def shot(self, path):
-        self.xbdm.screenshot(self.conn, str(path))
+    def shot(self, path, size=(720, 480)):
+        self.xbdm.screenshot(self.conn, str(path), size[0], size[1])
         return path
 
     def close(self):
@@ -242,10 +242,22 @@ class Session:
             value |= 1 << BUTTONS[name]
         return value
 
+    def video_size(self):
+        """The title's video mode (main.c jpb_XboxVideoSize), else
+        XBOX_SHOT_SIZE (e.g. 1280x720), else 720x480."""
+        try:
+            width, height = self.monitor.words(self.symbol('jpb_XboxVideoSize'), 2)
+            if width and height:
+                return width, height
+        except Exception:  # noqa: BLE001 - older builds lack the symbol
+            pass
+        size = os.environ.get('XBOX_SHOT_SIZE', '720x480').lower().split('x')
+        return int(size[0]), int(size[1])
+
     def shot(self, name):
         if self.args.xbox:
             self.args.out.mkdir(parents=True, exist_ok=True)
-            return self.gdb.shot(self.args.out / f'{name}.png')
+            return self.gdb.shot(self.args.out / f'{name}.png', self.video_size())
         for attempt in range(3):
             result = subprocess.run([sys.executable, str(self.args.helper), '--pid', str(self.args.pid),
                                      '--xemu-exe', str(self.args.exe), '--screenshot-dir',

@@ -147,6 +147,14 @@ typedef struct JPBGameRuntimeTexture {
     uint8_t *fileData;
     uint32_t *pixels;
     JPBSoftwareTexture texture;
+#if defined(JPB_XBOX)
+    /* Deferred decode (UI cache): only the size is read at load; pixels are
+     * decoded when first drawn and may be released again under memory
+     * pressure (jpb_GameRuntimeUiTexturePixels / TrimUiTextures). */
+    int deferred;
+    uint32_t lastUsed;
+    char *deferredPath; /* heap copy, only for deferred entries */
+#endif
 } JPBGameRuntimeTexture;
 
 typedef struct JPBGameRuntimePowerupState {
@@ -1501,6 +1509,9 @@ static void game_runtime_reset_load_screen_draws(
 
 struct JPBGameRuntimeTextureCache {
     char directory[JPB_GAME_RUNTIME_PATH_CAPACITY];
+#if defined(JPB_XBOX)
+    int deferImages; /* register platform images by size, decode on demand */
+#endif
     int levelIndex;
     int retailLevelTextureLookup;
     JPBGameRuntimeTexture *textures;
@@ -1526,6 +1537,107 @@ size_t jpb_GameRuntimeTextureCacheBytes(
         }
     }
     return bytes;
+}
+
+static int game_runtime_load_platform_image(
+    JPBGameRuntimeTexture *entry, const char *path, int *width,
+    int *height, int inspect_only);
+
+/* The UI cache entry a texture (or a copy of one) belongs to, or NULL.
+ * sourceName points at the owning entry's name, its first member. */
+static JPBGameRuntimeTexture *game_runtime_ui_entry(
+    const JPBGameRuntime *runtime, const JPBSoftwareTexture *texture)
+{
+    const JPBGameRuntimeTextureCache *cache;
+    uintptr_t base;
+    uintptr_t at;
+
+    if (runtime == NULL || texture == NULL || texture->sourceName == NULL) {
+        return NULL;
+    }
+    cache = runtime->uiTextureCache;
+    if (cache == NULL || !cache->deferImages || cache->textureCount == 0) {
+        return NULL;
+    }
+    base = (uintptr_t)cache->textures;
+    at = (uintptr_t)texture->sourceName;
+    if (at < base ||
+        at >= base + cache->textureCount * sizeof(cache->textures[0]) ||
+        (at - base) % sizeof(cache->textures[0]) != 0) {
+        return NULL;
+    }
+    return (JPBGameRuntimeTexture *)at;
+}
+
+const uint32_t *jpb_GameRuntimeUiTexturePixels(
+    JPBGameRuntime *runtime, const JPBSoftwareTexture *texture,
+    uint32_t clock)
+{
+    JPBGameRuntimeTexture *entry = game_runtime_ui_entry(runtime, texture);
+    int width = 0;
+    int height = 0;
+
+    if (entry == NULL) {
+        return texture != NULL ? texture->pixels : NULL;
+    }
+    entry->lastUsed = clock;
+    if (entry->pixels != NULL || !entry->deferred) {
+        return entry->pixels;
+    }
+    if (!game_runtime_load_platform_image(
+            entry, entry->deferredPath, &width, &height, 0)) {
+        return NULL;
+    }
+    if ((size_t)width != entry->texture.width ||
+        (size_t)height != entry->texture.height) {
+        free(entry->pixels);
+        entry->pixels = NULL;
+        return NULL;
+    }
+    entry->texture.pixels = entry->pixels;
+    return entry->pixels;
+}
+
+size_t jpb_GameRuntimeTrimUiTextures(
+    JPBGameRuntime *runtime, size_t budget, uint32_t clock,
+    void (*release)(const void *pixels))
+{
+    JPBGameRuntimeTextureCache *cache =
+        runtime != NULL ? runtime->uiTextureCache : NULL;
+    size_t total = 0;
+    size_t index;
+
+    if (cache == NULL || !cache->deferImages) return 0;
+    for (index = 0; index < cache->textureCount; ++index) {
+        const JPBGameRuntimeTexture *entry = &cache->textures[index];
+        if (entry->deferred && entry->pixels != NULL) {
+            total += entry->texture.width * entry->texture.height *
+                sizeof(uint32_t);
+        }
+    }
+    while (total > budget) {
+        JPBGameRuntimeTexture *oldest = NULL;
+        for (index = 0; index < cache->textureCount; ++index) {
+            JPBGameRuntimeTexture *entry = &cache->textures[index];
+            if (!entry->deferred || entry->pixels == NULL ||
+                entry->lastUsed == clock) {
+                continue;
+            }
+            if (oldest == NULL ||
+                (uint32_t)(clock - entry->lastUsed) >
+                    (uint32_t)(clock - oldest->lastUsed)) {
+                oldest = entry;
+            }
+        }
+        if (oldest == NULL) break; /* everything left is in use this frame */
+        if (release != NULL) release(oldest->pixels);
+        total -= oldest->texture.width * oldest->texture.height *
+            sizeof(uint32_t);
+        free(oldest->pixels);
+        oldest->pixels = NULL;
+        oldest->texture.pixels = NULL;
+    }
+    return total;
 }
 
 const char *jpb_GameRuntimeTextureCacheEntry(
@@ -2441,6 +2553,9 @@ static void game_runtime_free_texture_cache(
          ++texture) {
         free(cache->textures[texture].pixels);
         free(cache->textures[texture].fileData);
+#if defined(JPB_XBOX)
+        free(cache->textures[texture].deferredPath);
+#endif
     }
     free(cache->textures);
     free(cache);
@@ -2648,14 +2763,24 @@ static int game_runtime_path_with_extension(
     return 1;
 }
 
+#if defined(JPB_XBOX)
+#define JPB_GAME_RUNTIME_DEFER(cache) ((cache) != NULL && (cache)->deferImages)
+#else
+#define JPB_GAME_RUNTIME_DEFER(cache) 0
+#endif
+
 static int game_runtime_load_platform_image(
     JPBGameRuntimeTexture *entry,
     const char *path,
     int *width,
-    int *height)
+    int *height,
+    int inspect_only)
 {
     size_t pixel_count;
     char resolved[JPB_MOD_PATH];
+#if !defined(JPB_XBOX)
+    (void)inspect_only;
+#endif
     if (jpb_ModsResolvePath(path, resolved, sizeof(resolved))) path = resolved;
 
     if (entry == NULL || path == NULL || width == NULL || height == NULL ||
@@ -2668,6 +2793,13 @@ static int game_runtime_load_platform_image(
             SIZE_MAX / sizeof(uint32_t)) {
         return 0;
     }
+#if defined(JPB_XBOX)
+    if (inspect_only) {
+        entry->pixels = NULL;
+        entry->deferred = 1;
+        return 1;
+    }
+#endif
     pixel_count = (size_t)*width * (size_t)*height;
     entry->pixels =
         (uint32_t *)malloc(pixel_count * sizeof(uint32_t));
@@ -2719,7 +2851,8 @@ static int game_runtime_load_texture(
             game_runtime_path_with_extension(
                 texture_name, ".png", path, sizeof(path))) {
             if (game_runtime_load_platform_image(
-                    entry, path, &decoded_width, &decoded_height)) {
+                    entry, path, &decoded_width, &decoded_height,
+                    JPB_GAME_RUNTIME_DEFER(cache))) {
                 goto image_ready;
             }
         }
@@ -2861,7 +2994,8 @@ static int game_runtime_load_texture(
                     entry,
                     png_path,
                     &decoded_width,
-                    &decoded_height)) {
+                    &decoded_height,
+                    JPB_GAME_RUNTIME_DEFER(cache))) {
                 memcpy(path, png_path, strlen(png_path) + 1);
                 goto image_ready;
             }
@@ -2933,7 +3067,8 @@ try_png:
             entry,
             png_path,
             &decoded_width,
-            &decoded_height)) {
+            &decoded_height,
+            JPB_GAME_RUNTIME_DEFER(cache))) {
         return 0;
     }
     memcpy(path, png_path, strlen(png_path) + 1);
@@ -2969,6 +3104,28 @@ image_ready:
     entry->texture.materialFlags = material.flags;
     entry->texture.samplerType = material.samplerType;
     entry->texture.colorOverride = material.colorOverride;
+#if defined(JPB_XBOX)
+    if (entry->deferred) {
+        entry->deferredPath = (char *)malloc(path_bytes + 1);
+        if (entry->deferredPath == NULL) {
+            /* No room to keep the path: decode now instead. */
+            int width = 0;
+            int height = 0;
+            entry->deferred = 0;
+            if (!game_runtime_load_platform_image(
+                    entry, path, &width, &height, 0) ||
+                (size_t)width != entry->texture.width ||
+                (size_t)height != entry->texture.height) {
+                free(entry->pixels);
+                entry->pixels = NULL;
+                return 0;
+            }
+            entry->texture.pixels = entry->pixels;
+        } else {
+            memcpy(entry->deferredPath, path, path_bytes + 1);
+        }
+    }
+#endif
     return 1;
 }
 
@@ -2989,7 +3146,11 @@ static int game_runtime_resolve_texture(
     for (index = 0; index < cache->textureCount; ++index) {
         entry = &cache->textures[index];
         if (strcmp(entry->name, texture_name) == 0) {
-            if (entry->texture.pixels == NULL) {
+            if (entry->texture.pixels == NULL
+#if defined(JPB_XBOX)
+                && !entry->deferred
+#endif
+                ) {
                 return 0;
             }
             *texture = entry->texture;
@@ -3246,6 +3407,7 @@ static void game_runtime_unload_material_texture(
         if (&entry->texture != texture) continue;
         free(entry->pixels);
         free(entry->fileData);
+        free(entry->deferredPath);
         memset(entry, 0, sizeof(*entry));
         while (cache->textureCount > 0 &&
                cache->textures[cache->textureCount - 1u].name[0] == '\0') {
@@ -6454,6 +6616,11 @@ int jpb_GameRuntimeInitFrontend(JPBGameRuntime *runtime)
      * portrait/saber resources.  The cache stores only decoded, staged target
      * assets and is destroyed at the front-end/gameplay ownership boundary. */
     runtime->uiTextureCache = game_runtime_create_texture_cache(512, -1);
+#if defined(JPB_XBOX)
+    if (runtime->uiTextureCache != NULL) {
+        runtime->uiTextureCache->deferImages = 1;
+    }
+#endif
     front_path = resource_getPath(
         "JPB_SplashV3_Sharpened.png", JPB_RESOURCE_FRONT);
     if (runtime->uiTextureCache == NULL || front_path == NULL ||

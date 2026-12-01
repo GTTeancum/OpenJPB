@@ -238,6 +238,8 @@ int jpb_XboxGpuFaultRaise(uint32_t nsource, uint32_t method, uint32_t data_low,
 /* OpenJPB: queued frames kept for a later VBlank because scanout had not
    switched to them yet. Read from thread context only. */
 volatile unsigned jpb_XboxPbkitDeferredSwaps;
+/* OpenJPB: 1 when the hal's display framebuffer is pbkit's last colour buffer. */
+volatile unsigned jpb_XboxPbkitHalFrameBuffer;
 
 /* OpenJPB: every wait in the GPU interrupt path (ISR-queued DPC) is bounded.
    An unbounded one spins at DISPATCH_LEVEL forever if the GPU wedges or an
@@ -2147,7 +2149,7 @@ int pb_finished(void)
 
     //insert in push buffer the commands to trigger selection of next back buffer
     //(because previous ones may not have finished yet, so need to use 0x0100 call)
-    pb_back_index=(pb_back_index+1)%3;
+    pb_back_index=(pb_back_index+1)%pb_FrameBuffersCount; //OpenJPB: 2 or 3
     pb_target_back_buffer();
 
     return 0;
@@ -2362,6 +2364,7 @@ int pb_init(void)
     DWORD           Height;
 
     DWORD           FrameBufferCount;
+    DWORD           OwnFrameBuffers;     //OpenJPB: colour buffers pbkit allocates
 
     DWORD           HScale;
     DWORD           VScale;
@@ -3033,6 +3036,10 @@ int pb_init(void)
 
     BackBufferCount=2;          //triple buffering technic!
                         //allows dynamic details adjustment
+    //OpenJPB: at 720p each colour buffer is 3.6 MiB; two of them leave room
+    //for gameplay data in 64 MiB. A frame then waits for the VBlank swap
+    //before drawing into the buffer on screen (gpu.c guard_shown_buffer).
+    if (vm.height>=720) BackBufferCount=1;
 
     pb_FrameBuffersCount=BackBufferCount+1; //front buffer + back buffers
     pb_FrameBuffersWidth=Width;
@@ -3071,8 +3078,30 @@ int pb_init(void)
 
     pb_FBSize=Size;
 
+    //OpenJPB: the last colour buffer is the hal's display framebuffer, which
+    //XVideoSetMode allocated for this mode and handed to the kernel's
+    //AvSetDisplayMode. The hal keeps owning it (it is never freed or
+    //resized here); pbkit only draws into it and scans it out, as it was
+    //allocated for. It is used only when it holds a whole surface at the
+    //scan-out pitch inside the GPU's 64 MiB window. Saves one colour buffer:
+    //3.6 MiB at 720p, 1.3 MiB at 480p. debugPrint still writes into it, so
+    //debug text shows on whichever frame that buffer next scans out.
+    {
+        DWORD HalFB=(DWORD)XVideoGetFB();
+        DWORD Surface=pb_FrameBuffersPitch*VSize;
+        OwnFrameBuffers=FrameBufferCount;
+        if (HalFB && (HalFB&0x3F)==0 &&
+            (HalFB&0x03FFFFFF)+Surface<=0x03FFB000 &&
+            MmQueryAllocationSize((PVOID)HalFB)>=Surface)
+        {
+            OwnFrameBuffers=FrameBufferCount-1;
+            pb_FBAddr[FrameBufferCount-1]=HalFB;
+            jpb_XboxPbkitHalFrameBuffer=1;
+        }
+    }
+
     //multiply size by number of physical frame buffers in order to obtain global size
-    FBSize=Size*FrameBufferCount;
+    FBSize=Size*OwnFrameBuffers;
 
     //Huge alignment enforcement (16 Kb aligned!) for the global size
     FBSize=(FBSize+0x3FFF)&0xFFFFC000;
@@ -3088,7 +3117,7 @@ int pb_init(void)
         return -11;
     }
 
-    for(i=0;i<FrameBufferCount;i++)
+    for(i=0;i<OwnFrameBuffers;i++)
     {
         pb_FBAddr[i]=FBAddr;
         FBAddr+=Size;

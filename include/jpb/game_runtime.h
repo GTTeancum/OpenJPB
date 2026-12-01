@@ -61,6 +61,20 @@ size_t jpb_GameRuntimeTextureCacheBytes(
 const char *jpb_GameRuntimeTextureCacheEntry(
     const struct JPBGameRuntimeTextureCache *cache, size_t index,
     size_t *width, size_t *height);
+/* Front-end images in the UI cache are registered by size only and decoded
+ * on first draw. Returns decoded pixels for a texture (or a copy of one),
+ * decoding a deferred UI image now and stamping it used at `clock`; other
+ * textures return their own pixels. */
+struct JPBGameRuntime;
+const uint32_t *jpb_GameRuntimeUiTexturePixels(
+    struct JPBGameRuntime *runtime, const JPBSoftwareTexture *texture,
+    uint32_t clock);
+/* Releases decoded deferred UI images, least recently used first, until
+ * at most `budget` bytes remain; images used at `clock` are kept. `release`
+ * is called with each image's pixels before they are freed. */
+size_t jpb_GameRuntimeTrimUiTextures(
+    struct JPBGameRuntime *runtime, size_t budget, uint32_t clock,
+    void (*release)(const void *pixels));
 #endif
 
 enum {

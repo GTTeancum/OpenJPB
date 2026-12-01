@@ -10,6 +10,9 @@ int jpb_XboxGpuInit(void);
  * Shutdown also releases pbkit so the Xbox video mode can be changed safely. */
 void jpb_XboxGpuGarbageCollect(void);
 void jpb_XboxGpuReleaseTexture(const void *pixels);
+/* main.c: decoded pixels of a texture, decoding a deferred front-end
+   image on first use (see JPB_XBOX_UI_IMAGE_BUDGET). */
+const uint32_t *jpb_XboxUiTexturePixels(const JPBSoftwareTexture *texture);
 void jpb_XboxGpuShutdown(void);
 const JPBSoftwareLevelMesh *jpb_XboxLoadLevel(const char *path);
 void jpb_XboxUnloadLevel(void);

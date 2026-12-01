@@ -8985,6 +8985,16 @@ void jpb_MenuKeepCharacterPortraits(int selecting, int radius)
         if (mod == NULL) {
             int texture = 201 + jedi_ConvertToTextIndex(model);
 
+            if (kept && selecting && texture >= 0 &&
+                texture < (int)(sizeof(menuTextures) /
+                                sizeof(menuTextures[0])) &&
+                menuTextures[texture] != NULL &&
+                menuTextures[texture]->texture != NULL &&
+                jpb_menu_platform_hooks.prefetchTexture != NULL) {
+                jpb_menu_platform_hooks.prefetchTexture(
+                    menuTextures[texture]->texture,
+                    jpb_menu_platform_user_data);
+            }
             if (!kept && texture >= 0 &&
                 texture < (int)(sizeof(menuTextures) /
                                 sizeof(menuTextures[0])) &&
@@ -9001,8 +9011,14 @@ void jpb_MenuKeepCharacterPortraits(int selecting, int radius)
             material = newMenu_LoadedMaterial(mod->portrait);
             if (kept) {
                 if (material == NULL && selecting) {
-                    (void)_LoadTexture((char *)mod->portrait,
-                                       TT_FRONT_PLAYER, 0);
+                    material = _LoadTexture((char *)mod->portrait,
+                                            TT_FRONT_PLAYER, 0);
+                }
+                if (material != NULL && material->texture != NULL &&
+                    selecting &&
+                    jpb_menu_platform_hooks.prefetchTexture != NULL) {
+                    jpb_menu_platform_hooks.prefetchTexture(
+                        material->texture, jpb_menu_platform_user_data);
                 }
             } else if (material != NULL) {
                 _FreeTexture(material);
