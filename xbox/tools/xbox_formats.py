@@ -53,6 +53,81 @@ def gpu_model_limit(source_size, limits):
     return limits.gpu_model_texture
 
 
+IMA_STEPS = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
+    50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230,
+    253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963,
+    1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327,
+    3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442,
+    11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794,
+    32767]
+IMA_INDEX = [-1, -1, -1, -1, 2, 4, 6, 8]
+IMA_BLOCK_ALIGN = 1024
+IMA_BLOCK_FRAMES = (IMA_BLOCK_ALIGN - 4) * 2 + 1
+
+
+def pcm16(samples):
+    """Float samples to int16 as libsndfile writes PCM_16."""
+    return np.clip(np.round(samples * 32767.0), -32768, 32767).astype(np.int16)
+
+
+def ima_adpcm_blocks(samples):
+    """Standard WAV IMA ADPCM (mono) blocks of IMA_BLOCK_ALIGN bytes. Each
+    block starts from its first sample; the step index carries across."""
+    values = samples.tolist()
+    frames = len(values)
+    blocks = max(1, -(-frames // IMA_BLOCK_FRAMES))
+    values += [values[-1] if values else 0] * (blocks * IMA_BLOCK_FRAMES - frames)
+    out = bytearray()
+    index = 0
+    steps = IMA_STEPS
+    table = IMA_INDEX
+    for b in range(blocks):
+        base = b * IMA_BLOCK_FRAMES
+        predictor = values[base]
+        out += struct.pack('<hBB', predictor, index, 0)
+        nibbles = []
+        for value in values[base + 1:base + IMA_BLOCK_FRAMES]:
+            step = steps[index]
+            diff = value - predictor
+            code = 0
+            if diff < 0:
+                code = 8
+                diff = -diff
+            delta = step >> 3
+            if diff >= step:
+                code |= 4
+                diff -= step
+                delta += step
+            half = step >> 1
+            if diff >= half:
+                code |= 2
+                diff -= half
+                delta += half
+            quarter = step >> 2
+            if diff >= quarter:
+                code |= 1
+                delta += quarter
+            predictor = predictor - delta if code & 8 else predictor + delta
+            predictor = 32767 if predictor > 32767 else -32768 if predictor < -32768 else predictor
+            index += table[code & 7]
+            index = 0 if index < 0 else 88 if index > 88 else index
+            nibbles.append(code)
+        out += bytes(nibbles[i] | (nibbles[i + 1] << 4) for i in range(0, len(nibbles), 2))
+    return bytes(out), frames
+
+
+def write_ima_adpcm_wav(target, samples, rate):
+    data, frames = ima_adpcm_blocks(samples)
+    avg = rate * IMA_BLOCK_ALIGN // IMA_BLOCK_FRAMES
+    fmt = struct.pack('<HHIIHHHH', 0x11, 1, rate, avg, IMA_BLOCK_ALIGN, 4, 2, IMA_BLOCK_FRAMES)
+    body = (b'WAVE' + b'fmt ' + struct.pack('<I', len(fmt)) + fmt +
+            b'fact' + struct.pack('<II', 4, frames) +
+            b'data' + struct.pack('<I', len(data)) + data + (b'\0' if len(data) & 1 else b''))
+    Path(target).parent.mkdir(parents=True, exist_ok=True)
+    Path(target).write_bytes(b'RIFF' + struct.pack('<I', len(body)) + body)
+
+
 def sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -207,24 +282,24 @@ def convert(source, target, rel, limits):
                 record['gpuBytes'] = gpu_target.stat().st_size
                 record['gpuSha256'] = sha256(gpu_target)
     elif suffix == '.wav' and parts[:2] == ['sound', 'sfx']:
-        # SDL's on-device conversion uses a worst-case temporary allocation;
-        # prepare SFX in mixer format in the private Xbox asset copy instead.
+        # Sound effects are prepared in the mixer's rate. Mono sources (all
+        # but one) become 4-bit IMA ADPCM so a level's whole bank stays
+        # resident in memory (audio.c); the stereo source stays PCM_16.
         info = sf.info(str(source))
-        if info.subtype == 'PCM_16' and info.samplerate == 48000 and info.channels == 2:
-            shutil.copy2(source, target)
-        else:
-            audio, rate = sf.read(str(source), dtype='float32', always_2d=True)
-            if rate != 48000:
-                divisor = math.gcd(rate, 48000)
-                audio = resample_poly(audio, 48000 // divisor, rate // divisor, axis=0)
-            if audio.shape[1] == 1:
-                audio = np.repeat(audio, 2, axis=1)
-            elif audio.shape[1] != 2:
-                raise RuntimeError(f'Unsupported SFX channels: {source}')
+        audio, rate = sf.read(str(source), dtype='float32', always_2d=True)
+        if rate != 48000:
+            divisor = math.gcd(rate, 48000)
+            audio = resample_poly(audio, 48000 // divisor, rate // divisor, axis=0)
+        if audio.shape[1] == 1:
+            write_ima_adpcm_wav(target, pcm16(audio[:, 0]), 48000)
+            record['audioConversion'] = (
+                f'{info.subtype} {info.samplerate}Hz 1ch to IMA ADPCM 48000Hz 1ch')
+        elif audio.shape[1] == 2:
             sf.write(str(target), audio, 48000, format='WAV', subtype='PCM_16')
             record['audioConversion'] = (
-                f'{info.subtype} {info.samplerate}Hz {info.channels}ch '
-                'to PCM_16 48000Hz 2ch')
+                f'{info.subtype} {info.samplerate}Hz 2ch to PCM_16 48000Hz 2ch')
+        else:
+            raise RuntimeError(f'Unsupported SFX channels: {source}')
     elif suffix == '.wav' and sf.info(str(source)).subtype != 'PCM_16':
         info = sf.info(str(source))
         audio, rate = sf.read(str(source), dtype='float32')

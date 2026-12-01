@@ -11,22 +11,72 @@
 #include "audio.h"
 
 extern FILE *jpb_XboxFopen(const char *,const char *);
-enum { RATE=48000, VOICES=64, CACHE_BYTES=1280*1024,
+enum { RATE=48000, VOICES=64, SFX_MAX_BYTES=4*1024*1024,
        MUSIC_RING_FRAMES=16384, MUSIC_READ_FRAMES=4096 };
+/* Sound effects are staged as 4-bit IMA ADPCM mono WAV (xbox_formats.py;
+   PCM_16 is still accepted) and each one is read whole when its bank loads,
+   so playing a sound never touches the disc. The mixer decodes IMA ADPCM
+   sequentially per voice: voices only advance one frame at a time and
+   loop back to frame 0, which re-reads the block header. */
+enum { SFX_PCM16=1, SFX_IMA=0x11 };
 typedef struct Sample {
     struct Sample *next;
     char path[512];
-    int16_t *pcm;
+    uint8_t *data;              /* the WAV data chunk, heap */
     unsigned frames,bytes,used;
+    unsigned format,channels;   /* IMA: mono only */
+    unsigned block_align,block_frames;
 } Sample;
 typedef struct Voice {
     Sample *sample;
     unsigned frame,fade,total_fade;
     int loops,left,right,distance,volume,paused;
+    int predictor,step_index;   /* IMA ADPCM decoder state */
 } Voice;
 static Sample *samples;
 static Voice voices[VOICES];
-static int16_t sample_cache[CACHE_BYTES/sizeof(int16_t)];
+static const int16_t ima_steps[89]={
+    7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,
+    73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,
+    408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,
+    1878,2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,
+    7132,7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,
+    22385,24623,27086,29794,32767};
+static const int8_t ima_index_step[8]={-1,-1,-1,-1,2,4,6,8};
+
+/* One frame of a voice. load_sample validated that every block the frame
+   count needs lies inside data. */
+static void voice_frame(Voice *v,int *left,int *right)
+{
+    const Sample *s=v->sample;
+    unsigned f=v->frame;
+    if(s->format==SFX_IMA) {
+        unsigned k=f%s->block_frames;
+        const uint8_t *block=s->data+(size_t)(f/s->block_frames)*s->block_align;
+        if(k==0) {
+            v->predictor=(int16_t)(block[0]|(block[1]<<8));
+            v->step_index=block[2]>88?88:block[2];
+        } else {
+            unsigned code=block[4+((k-1)>>1)];
+            code=((k-1)&1)?code>>4:code&15;
+            int step=ima_steps[v->step_index];
+            int delta=step>>3;
+            if(code&4)delta+=step;
+            if(code&2)delta+=step>>1;
+            if(code&1)delta+=step>>2;
+            int p=v->predictor+((code&8)?-delta:delta);
+            v->predictor=p>32767?32767:p< -32768?-32768:p;
+            int index=v->step_index+ima_index_step[code&7];
+            v->step_index=index<0?0:index>88?88:index;
+        }
+        *left=*right=v->predictor;
+    } else if(s->channels==2) {
+        const int16_t *pcm=(const int16_t *)s->data;
+        *left=pcm[f*2];*right=pcm[f*2+1];
+    } else {
+        *left=*right=((const int16_t *)s->data)[f];
+    }
+}
 static SDL_AudioDeviceID device;
 static unsigned cached,clock_value,plays,failures;
 static unsigned decode_stage;
@@ -142,8 +192,10 @@ static void mix(void *unused,Uint8 *output,int bytes)
                     gain=(int)((uint64_t)gain*v->fade/v->total_fade);
                     --v->fade;
                 }
-                left+=v->sample->pcm[v->frame*2]*gain/128*v->left/255;
-                right+=v->sample->pcm[v->frame*2+1]*gain/128*v->right/255;
+                int l,r;
+                voice_frame(v,&l,&r);
+                left+=l*gain/128*v->left/255;
+                right+=r*gain/128*v->right/255;
                 ++v->frame;
             }
         }
@@ -388,6 +440,7 @@ static void sound_control(JPBSoundControl control,void *unused)
         music_control(JPB_AUDIO_STREAM_STOP,0,NULL);
 }
 
+static int load_sample(Sample *s);
 static void *load_chunk(const char *path,void *unused)
 {
     (void)unused;
@@ -395,81 +448,95 @@ static void *load_chunk(const char *path,void *unused)
     Sample *s=calloc(1,sizeof(*s));
     if(!s)return NULL;
     strcpy(s->path,path);s->next=samples;samples=s;
+    /* Load now (bank load, i.e. level loading) so play never reads the
+       disc; play() retries once if this failed. */
+    (void)load_sample(s);
     return s;
-}
-
-static int active(Sample *s)
-{
-    for(unsigned i=0;i<VOICES;++i)if(voices[i].sample==s)return 1;
-    return 0;
 }
 
 static void discard_sample(Sample *s)
 {
-    if(!s->pcm)return;
+    if(!s->data)return;
     cached-=s->bytes;
-    s->pcm=NULL;s->frames=s->bytes=0;
+    free(s->data);
+    s->data=NULL;s->frames=s->bytes=0;
 }
 
-static int cache_region(unsigned bytes)
+/* Reads a sound-effect WAV header: PCM_16 (mono or stereo) or IMA ADPCM
+   mono, 48 kHz. Leaves the file at the data chunk. */
+static int sfx_wave_header(FILE *file,Sample *s,unsigned *data_start)
 {
-    unsigned start=0;
-    while(start<=CACHE_BYTES-bytes) {
-        unsigned next=CACHE_BYTES,next_end=CACHE_BYTES;
-        int overlap=0;
-        for(Sample *s=samples;s;s=s->next)if(s->pcm) {
-            unsigned offset=(unsigned)((uint8_t *)s->pcm-(uint8_t *)sample_cache);
-            if(offset<=start && offset+s->bytes>start) {
-                start=offset+s->bytes;
-                overlap=1;break;
+    char tag[4];
+    unsigned fact_frames=0,rate=0,bits=0,extra_frames=0;
+    int format_found=0,data_found=0,fact_found=0;
+    if(fread(tag,1,4,file)!=4 || memcmp(tag,"RIFF",4) || le32(file)==UINT32_MAX ||
+       fread(tag,1,4,file)!=4 || memcmp(tag,"WAVE",4))return 0;
+    for(unsigned chunk=0;chunk<64 && !data_found;++chunk) {
+        if(fread(tag,1,4,file)!=4)return 0;
+        unsigned size=le32(file);
+        if(size==UINT32_MAX || size>INT32_MAX)return 0;
+        long position=ftell(file);
+        if(position<0)return 0;
+        if(!memcmp(tag,"fmt ",4)) {
+            if(size<16)return 0;
+            s->format=le16(file);s->channels=le16(file);rate=le32(file);
+            (void)le32(file);s->block_align=le16(file);bits=le16(file);
+            if(s->format==SFX_IMA) {
+                if(size<20 || le16(file)<2)return 0;
+                extra_frames=le16(file);
             }
-            if(offset>=start && offset<next) {
-                next=offset;next_end=offset+s->bytes;
-            }
+            format_found=1;
+        } else if(!memcmp(tag,"fact",4)) {
+            if(size<4)return 0;
+            fact_frames=le32(file);fact_found=1;
+        } else if(!memcmp(tag,"data",4)) {
+            *data_start=(unsigned)position;s->bytes=size;
+            data_found=1;
+            break;
         }
-        if(overlap)continue;
-        if(next-start>=bytes)return (int)start;
-        start=next_end;
+        if(fseek(file,position+(long)size+(size&1),SEEK_SET))return 0;
     }
-    return -1;
+    if(!format_found || !data_found || rate!=RATE || !s->bytes ||
+       s->bytes>SFX_MAX_BYTES)return 0;
+    if(s->format==SFX_PCM16) {
+        if(bits!=16 || (s->channels!=1 && s->channels!=2) ||
+           s->bytes%(2*s->channels))return 0;
+        s->frames=s->bytes/(2*s->channels);
+    } else if(s->format==SFX_IMA) {
+        if(bits!=4 || s->channels!=1 || s->block_align<8 || !fact_found ||
+           extra_frames!=(s->block_align-4)*2+1 || !fact_frames)return 0;
+        s->block_frames=extra_frames;
+        unsigned blocks=(fact_frames+s->block_frames-1)/s->block_frames;
+        if((uint64_t)blocks*s->block_align>s->bytes)return 0;
+        s->frames=fact_frames;
+    } else return 0;
+    return !fseek(file,*data_start,SEEK_SET);
 }
 
-static int decode(Sample *s)
+/* Reads a sound effect whole into its own heap block. */
+static int load_sample(Sample *s)
 {
-    if(s->pcm)return 1;
+    if(s->data)return 1;
     decode_stage=10;
     decode_errno=0;
     FILE *file=jpb_XboxFopen(s->path,"rb");
     if(!file) {decode_errno=errno;return 0;}
     decode_stage=12;
-    unsigned rate=0,start=0,bytes=0;
-    if(!music_wave_header(file,&rate,&start,&bytes) || rate!=RATE ||
-       bytes>CACHE_BYTES) {fclose(file);return 0;}
-    SDL_LockAudioDevice(device);
-    int offset=cache_region(bytes);
-    while(offset<0) {
-        Sample *old=NULL;
-        for(Sample *p=samples;p;p=p->next)
-            if(p->pcm && !active(p) && (!old || p->used<old->used))old=p;
-        if(!old)break;
-        discard_sample(old);
-        offset=cache_region(bytes);
-    }
-    if(offset>=0) {
-        s->pcm=(int16_t *)((uint8_t *)sample_cache+offset);
-        s->frames=bytes/4;s->bytes=bytes;cached+=bytes;
-    }
-    SDL_UnlockAudioDevice(device);
+    Sample header=*s;
+    unsigned start=0;
+    if(!sfx_wave_header(file,&header,&start)) {fclose(file);return 0;}
     decode_stage=15;
-    if(offset<0) {fclose(file);return 0;}
+    uint8_t *data=malloc(header.bytes);
+    if(!data) {fclose(file);return 0;}
     decode_stage=16;
-    if(fread(s->pcm,1,bytes,file)!=bytes) {
-        SDL_LockAudioDevice(device);
-        discard_sample(s);
-        SDL_UnlockAudioDevice(device);
-        fclose(file);return 0;
-    }
+    if(fread(data,1,header.bytes,file)!=header.bytes) {free(data);fclose(file);return 0;}
     fclose(file);
+    SDL_LockAudioDevice(device);
+    header.data=data;
+    header.next=s->next;header.used=s->used;
+    *s=header;
+    cached+=s->bytes;
+    SDL_UnlockAudioDevice(device);
     return 1;
 }
 
@@ -497,7 +564,7 @@ static uint16_t play(void *chunk,int loops,VECTOR *position,int bank,char *name,
 {
     (void)position;(void)bank;(void)name;(void)flag;(void)unused;
     Sample *s=chunk;
-    if(!device || !s || !decode(s)) {
+    if(!device || !s || !load_sample(s)) {
         record_failure(s,!device?3:decode_stage);
         ++failures;return UINT16_MAX;
     }

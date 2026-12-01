@@ -20,6 +20,9 @@ p.add_argument('--gpu-world-texture', type=int, default=256,
                help='BC1 resolution cap for opaque JPX level textures')
 p.add_argument('--gpu-model-texture', type=int, default=256,
                help='BC1 resolution cap for opaque MODEL textures')
+p.add_argument('--only', action='append',
+               help='Restage only res/ paths under this prefix (e.g. sound/sfx) and '
+                    'update their records in the existing manifest; repeatable')
 p.add_argument('--gpu-level', action='append',
                help='Stage BC1 for a selected level; repeat for more levels')
 a = p.parse_args()
@@ -44,6 +47,7 @@ if any(not isinstance(limit, int) or limit < 16 or limit & (limit - 1)
     raise SystemExit('UI texture limits must be powers of two, at least 16')
 limits = Limits(a.max_texture, a.front_texture, a.gpu_world_texture,
                 a.gpu_model_texture, ui_quality, gpu_levels)
+only = [prefix.strip('/').lower() + '/' for prefix in a.only] if a.only else None
 records = []
 for f in sorted(source.rglob('*')):
     if not f.is_file():
@@ -51,7 +55,14 @@ for f in sorted(source.rglob('*')):
     rel = f.relative_to(source)
     if rel.parts[0].lower() == 'movies':
         continue  # Movies are staged separately (stage_movies.py).
+    if only and not any(rel.as_posix().lower().startswith(prefix) for prefix in only):
+        continue
     records.append(convert(f, destination / 'res' / rel, rel.as_posix(), limits))
+if only:
+    # Keep every other record of the existing manifest.
+    updated = {r['path']: r for r in records}
+    previous = json.loads(manifest_path.read_text()) if manifest_path.exists() else []
+    records = [updated.pop(r['path'], r) for r in previous] + list(updated.values())
 manifest_path.parent.mkdir(parents=True, exist_ok=True)
 manifest_path.write_text(json.dumps(records, indent=2))
 print(json.dumps({'files': len(records), 'sourceBytes': sum(r['sourceBytes'] for r in records),
