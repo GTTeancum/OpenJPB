@@ -354,6 +354,33 @@ It sets both the isolated Xbox EEPROM (standard interlaced mode) and XEMU's
 Both paths retain 2x XEMU scaling. Never use emulator stretching as proof of
 the other mode.
 
+### Video mode and memory (720p)
+
+The title runs at 1280x720 when the console's video settings allow 720p
+(`XVideoGetEncoderSettings() & VIDEO_MODE_720P`) and at 720x480 otherwise
+(`XVideoSetMode` picks 480i itself where 480p is off). Test markers
+`xbox-720p.txt` / `xbox-480p.txt` force either size. `jpb_XboxVideoSize`
+records the mode for the screenshot tools.
+
+720p fits in 64 MiB because of four measures; keep them when changing memory:
+
+- **Two colour buffers at 720p, three at 480p** (`pbkit_core.c`).
+- **The hal's display framebuffer is pbkit's last colour buffer.** It stays
+  allocated and owned by the hal; pbkit only draws into it. Never free it:
+  the kernel's `AvSetDisplayMode` was given that address, and freeing it
+  locked the console at boot.
+- **Front-end images decode on first draw** (UI cache `deferImages`). They are
+  registered by size at startup; after each frame the least recently drawn are
+  released beyond a 10 MiB budget (`JPB_XBOX_UI_IMAGE_BUDGET`). The reload path
+  is a heap copy for deferred entries only: a fixed path in every cache slot
+  cost 2.3 MiB across the gameplay caches.
+- **Pool 3a is allocated on first use** (`jpb_MemoryPool3a`). Its only readers
+  (`bucketLoadBuk`, `InitJPX`) are not linked into the Xbox build, so the
+  5 MiB static array is gone from the image; bank 3 refuses allocations until
+  then.
+
+The Theed palace is the tightest level at 720p.
+
 The shared menu owner renders through a 640x360 software canvas. Phase-owned
 menu textures are released before gameplay. Front-end images are capped at
 256 px, with selected backgrounds and window artwork at 512 px; HUD priorities
@@ -1064,8 +1091,8 @@ allocation failures and 1,486 free pages at frame 536. The Windows game
 build also passes. At 720p, GPU initialization and the FED constructor now
 both succeed, but only 58 free 4 KiB pages remain and USB controller setup
 asserts before frame zero. The same effective low-memory condition appears
-with a 128 MB XEMU guest. More residency work is needed before 720p is
-playable; the black 720p native capture is failure evidence, not a pass.
+with a 128 MB XEMU guest. (Historical; 720p now runs every level, see
+"Video mode and memory (720p)".)
 
 Further phase timing on the crowded FED wave put vertex transformation at
 roughly 3.9 ms and face processing at roughly 11.3 ms per frame; about 3.9 ms
