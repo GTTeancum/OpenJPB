@@ -1259,6 +1259,10 @@ int main(void)
     }
     jpb_XboxVideoSize[0]=(unsigned)video_width;
     jpb_XboxVideoSize[1]=(unsigned)video_height;
+    /* The Display options list only the mode the console is running. */
+    g_resolutions[0].width=video_width;
+    g_resolutions[0].height=video_height;
+    g_resolutionsCount=1;
     jpb_XboxStartupPhase=3;
     if (!jpb_XboxMemorySelfTest())fatal("Xbox memory boundary self-test FAILED");
     jpb_XboxStartupPhase=4;

@@ -1793,17 +1793,22 @@ if(BUILD_TESTING)
                         --front-end-flow
                         --title-valid-save
                         --title-main-select 0
-                        --headless-phase select 1
-                        --headless-phase none 1
+                        # Continue: player count, character, level.
                         --headless-phase select 1
                         --headless-phase none 20
-                        --frames 23)
+                        --headless-phase select 1
+                        --headless-phase none 24
+                        --headless-phase select 1
+                        --headless-phase none 24
+                        --headless-phase select 1
+                        --headless-phase none 40
+                        --frames 112)
                 set_tests_properties(
                     jpb_pc_title_continue_game_flow
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation;flow"
                         PASS_REGULAR_EXPRESSION
-                            "game_state=\\(level=1,mode=6,players=1,versus=0\\).*frames=23 mode=game-camera")
+                            "game_state=\\(level=1,mode=6,players=1,versus=0\\).*frames=112 mode=game-camera")
                 add_test(
                     NAME jpb_pc_title_options
                     COMMAND
@@ -2560,14 +2565,14 @@ if(BUILD_TESTING)
                         --title-valid-save
                         --title-main-select 0
                         --headless-phase select 1
-                        --headless-phase none 1
-                        --headless-phase select 1
-                        --headless-phase none 1
-                        --headless-phase select 1
-                        --headless-phase none 1
-                        --headless-phase select 1
                         --headless-phase none 20
-                        --frames 30)
+                        --headless-phase select 1
+                        --headless-phase none 24
+                        --headless-phase select 1
+                        --headless-phase none 24
+                        --headless-phase select 1
+                        --headless-phase none 40
+                        --frames 112)
                 set_tests_properties(
                     jpb_pc_presentation_continue_gameplay_handoff
                     PROPERTIES
@@ -2575,7 +2580,7 @@ if(BUILD_TESTING)
                         RUN_SERIAL TRUE
                         TIMEOUT 60
                         PASS_REGULAR_EXPRESSION
-                            "game_state=\\(level=1,mode=6,players=1,versus=0\\).*presentation=\\(frames=30,handoffs=1,hidden=1,scripted=1\\)")
+                            "game_state=\\(level=1,mode=6,players=1,versus=0\\).*presentation=\\(frames=112,handoffs=1,hidden=1,scripted=1\\)")
                 foreach(JPB_BASE_PLAYER_ID RANGE 0 8)
                     list(GET JPB_BASE_PLAYER_NAMES
                         ${JPB_BASE_PLAYER_ID} JPB_BASE_PLAYER_NAME)

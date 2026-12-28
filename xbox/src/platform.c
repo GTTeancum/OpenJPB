@@ -21,10 +21,11 @@ void __StartRender(void) {}
 void __EndRender(void) {}
 void SDL_ResetClipRect(void) {}
 void PresentWindow(void) { XVideoFlushFB(); }
+extern volatile unsigned jpb_XboxVideoSize[2];
 void UpdateResolution(int width, int height, int window_mode)
 {
     (void)window_mode;
-    if (width != 720 || height != 480)
+    if (width != (int)jpb_XboxVideoSize[0] || height != (int)jpb_XboxVideoSize[1])
         debugPrint("Xbox: requested unsupported video mode %dx%d\n", width, height);
 }
 

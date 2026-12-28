@@ -128,7 +128,8 @@ int jpb_XboxUiInit(void)
 
 int jpb_XboxUiLoadGameplay(void)
 {
-    /* Gameplay keeps only the controller bank and pause/options panels.
+    /* Gameplay keeps only the controller bank, the pause/options panels and
+       the slider art (166-168, menu_slideco) of the pause menu.
        The complete front-end bank is released before level construction. */
     for(unsigned i=0;i<9;++i) {
         const char *name=i<8?jpb_AllTextUtf8(0,controlTextList[i]):"controller";
@@ -139,7 +140,8 @@ int jpb_XboxUiLoadGameplay(void)
     }
     for(unsigned i=0;i<JPB_MENU_TEXTURE_ENTRY_COUNT;++i) {
         const JPBMenuTextureEntry *entry=&menuTextureList[i];
-        if(entry->textureIndex<236 || entry->textureIndex>244)continue;
+        if((entry->textureIndex<236 || entry->textureIndex>244) &&
+           (entry->textureIndex<166 || entry->textureIndex>168))continue;
         menuTextures[entry->textureIndex]=_LoadTexture(
             (char *)resource_getPath(entry->filename,JPB_RESOURCE_FRONT),
             TT_FRONT,0);

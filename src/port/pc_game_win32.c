@@ -4606,6 +4606,8 @@ static uint32_t pc_read_pad_uncached(int32_t pad_index, void *user_data)
                 g_p1Y = headless_y;
             } else {
                 player2InputType = 1;
+                p2Connected = 1;
+                padExist |= 2u;
                 g_p2X = headless_x;
                 g_p2Y = headless_y;
             }
@@ -16158,6 +16160,8 @@ int main(int argc, char **argv)
         if (title_character_select) {
             menu_setNumPlayers(
                 title_character_select == 2 ? 2u : 1u);
+            /* Show the selector itself, past the player-two join prompt. */
+            p2Connected = title_character_select == 2;
             GameStruct.ModelSelect[0] = 0;
             GameStruct.ModelSelect[1] = 1;
             if (title_character_select_completed) {
