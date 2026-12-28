@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
 project(jedi_power_battles_reconstruction LANGUAGES C CXX)
 
+# Link the MSVC runtime statically, as the shipped game.exe does, so players
+# need no separate Visual C++ redistributable.
+if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 include(CTest)
 
 set(CMAKE_C_STANDARD 11)
@@ -223,7 +229,8 @@ if(WIN32)
         src/port/jpb_pc_game.rc)
     set_target_properties(jpb_pc_game PROPERTIES OUTPUT_NAME OpenJPB)
     if(MSVC)
-        target_link_options(jpb_pc_game PRIVATE "/ENTRY:mainCRTStartup")
+        target_link_options(jpb_pc_game PRIVATE
+            "/ENTRY:mainCRTStartup" "/PDBALTPATH:OpenJPB.pdb")
     endif()
     target_link_libraries(
         jpb_pc_game PRIVATE jpb_reconstructed user32 gdi32 winmm shell32

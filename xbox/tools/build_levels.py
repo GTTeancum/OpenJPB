@@ -65,5 +65,5 @@ for index, name in enumerate(LEVELS):
     else:
         raw.unlink(missing_ok=True)
         indexed.unlink(missing_ok=True)
-        print(f'{name}: {output.stat().st_size / 1048576:.1f} MiB')
+        print(f'progress {name}: {output.stat().st_size / 1048576:.1f} MiB', flush=True)
 sys.exit(1 if failures else 0)

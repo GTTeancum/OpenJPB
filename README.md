@@ -17,6 +17,18 @@ intended to sit alongside that install as a replacement executable/engine,
 loading the user's local retail data while making the game easier to preserve,
 debug, and mod.
 
+## Download and play
+
+Get the latest version from the
+[releases page](https://github.com/GTTeancum/OpenJPB/releases).
+
+- **Windows:** copy `OpenJPB.exe` into the game folder, beside `game.exe` and
+  `res`, and run it.
+- **Original Xbox:** extract the ZIP and run `OpenJPB Xbox Setup.exe`. It
+  converts your PC copy into a folder to copy to the console.
+- **Artwork (optional):** a printable sleeve and disc label, editable files and
+  XBMC4Gamers dashboard art.
+
 ## Screenshots
 
 <table>
@@ -113,6 +125,15 @@ Scripted front-end tests must include every confirmation the game asks for: a
 story level needs one press to skip its movie and another to dismiss the mission
 briefing, and in two-player character select each player confirms on their own
 device.
+
+## Package a release
+
+```powershell
+python tools/release/package_release.py --version 0.9.5 --ffmpeg C:\path\to\ffmpeg
+```
+
+This packs the built `OpenJPB.exe`, `default.xbe` and the Xbox setup program
+into `out/release-<version>/`. It needs PyInstaller and an FFmpeg build folder.
 
 ## Run
 

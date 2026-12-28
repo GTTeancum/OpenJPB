@@ -49,6 +49,8 @@ $(PROJECT_OBJS): NXDK_CFLAGS += -DJPB_THEORAPLAY_CODEC_AVAILABLE=1 -I$(VIDEO_ROO
 $(VIDEO_CODEC_OBJS): NXDK_CFLAGS += -Dalloca=__builtin_alloca
 $(PROJECT_OBJS): NXDK_CFLAGS += -nostdlibinc -I../include -U_WIN32 -DJPB_XBOX=1 -O2 -fcommon -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=return-mismatch -ffunction-sections -fdata-sections
 $(VIDEO_CODEC_OBJS): NXDK_CFLAGS += -fno-strict-aliasing -fwrapv
+# Asserts embed __FILE__; keep the builder's home folder out of the XBE.
+build/shared/ufbx_native.obj: NXDK_CFLAGS += -fmacro-prefix-map=$(UFBX_INCLUDE)=ufbx
 src/sdl_xboxaudio.obj: NXDK_CFLAGS += -I$(NXDK_DIR)/lib/sdl/SDL2/src -I$(NXDK_DIR)/lib/sdl/SDL2/src/audio -I$(NXDK_DIR)/lib/sdl/SDL2/src/audio/xbox
 src/pbkit_core.obj: NXDK_CFLAGS += -I$(NXDK_DIR)/lib/pbkit -Wno-everything
 $(PROJECT_OBJS): NXDK_CXXFLAGS += -nostdlibinc -I../include -DJPB_XBOX=1 -O2 -fcommon -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types -Wno-error=return-mismatch -ffunction-sections -fdata-sections -std=c++17

@@ -171,6 +171,16 @@ def shrink(image, limit):
     return Image.fromarray(out, 'RGBA')
 
 
+def shrink_surface(image, limit):
+    """shrink() for model and world surfaces. Many are stored with an alpha
+    channel that is fully opaque; those have no cut-out edge to protect and
+    keep the sharper plain filter."""
+    if has_alpha(image) and image.convert('RGBA').getchannel('A').getextrema()[0] == 255:
+        image.thumbnail((limit, limit), Image.Resampling.LANCZOS)
+        return image
+    return shrink(image, limit)
+
+
 def bleed(rgba, threshold=0):
     """Give texels with alpha <= threshold their nearest other texel's colour,
     so filtering at cut-out edges does not pull in hidden black."""
@@ -221,7 +231,7 @@ def black_mask(image, size):
 def model_bc1(image, limit):
     """BC1 payload for a model texture, black texels transparent."""
     full = image.copy()
-    image = shrink(image.copy(), limit)
+    image = shrink_surface(image.copy(), limit)
     return encode_bc1(image, black_mask(full, image.size)), image.size
 
 
@@ -269,7 +279,7 @@ def convert(source, target, rel, limits):
                     # PC PixelShader.hlsl discards black model texels.
                     compressed, (width, height) = model_bc1(gpu_image, gpu_limit)
                 else:
-                    gpu_image = shrink(gpu_image, gpu_limit)
+                    gpu_image = shrink_surface(gpu_image, gpu_limit)
                     compressed = encode_bc1(gpu_image)
                     width, height = gpu_image.size
             except ValueError:

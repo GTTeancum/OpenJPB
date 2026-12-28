@@ -317,8 +317,12 @@ Evidence is under `test-artifacts/pad/` (native XEMU screenshots).
 - **Fonts.** The text backend keeps 12 open font faces (was 6); Hangar's HUD
   reopened faces every frame, costing 259 ms per frame (now 36 ms).
 
-Staging order after `stage_assets.py` and the texture upgrades:
-`write_image_sizes.py`, then `shrink_cpu_textures.py`.
+Staging order: `stage_assets.py`, `upgrade_textures.py`,
+`write_image_sizes.py`, `shrink_cpu_textures.py`, `build_levels.py`,
+`stage_movies.py --set all`, then `stage_mods.py`. `setup/openjpb_xbox_setup.py`
+runs exactly this order and is the program players get. Do not run
+`upgrade_ui_textures.py` afterwards: `stage_assets.py` already applies
+`ui-texture-quality.json`, and the older script drops its clean cut-out edges.
 
 ### Driving XEMU (test only)
 

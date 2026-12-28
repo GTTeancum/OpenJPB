@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -50,16 +51,16 @@ if args.width < 160 or args.height < 90 or args.width % 16 or args.height % 16:
     raise SystemExit("Movie dimensions must be multiples of 16 and at least 160x90")
 
 ffmpeg = shutil.which("ffmpeg")
-ffprobe = shutil.which("ffprobe")
-if not ffmpeg or not ffprobe:
-    raise SystemExit("ffmpeg and ffprobe are required to stage Xbox movies")
+if not ffmpeg:
+    raise SystemExit("ffmpeg is required to stage Xbox movies")
 
 source_root = (args.game_root / "res" / "movies").resolve()
 destination_root = (args.destination / "res" / "movies").resolve()
 selected = BOOT_MOVIES if args.set == "boot" else MOVIES
 records: list[dict[str, object]] = []
 
-for relative_name in selected:
+for number, relative_name in enumerate(selected, 1):
+    print(f"progress movie {number} of {len(selected)}", flush=True)
     source = source_root / relative_name
     target = destination_root / relative_name
     pending = target.with_name(target.stem + ".pending.ogg")
@@ -123,31 +124,13 @@ for relative_name in selected:
         pending.replace(target)
     finally:
         pending.unlink(missing_ok=True)
-    probe = subprocess.run(
-        [
-            ffprobe,
-            "-v",
-            "error",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=codec_name,width,height,pix_fmt",
-            "-of",
-            "json",
-            str(target),
-        ],
-        check=True,
-        text=True,
-        capture_output=True,
-    )
-    stream = json.loads(probe.stdout)["streams"][0]
-    if (
-        stream.get("codec_name") != "theora"
-        or stream.get("width") != args.width
-        or stream.get("height") != args.height
-        or stream.get("pix_fmt") != "yuv420p"
-    ):
-        raise RuntimeError(f"Unexpected staged movie format: {target}: {stream}")
+    # With no output file ffmpeg only prints the stream headers.
+    probe = subprocess.run([ffmpeg, "-hide_banner", "-i", str(target)],
+                           text=True, encoding="utf-8", errors="replace",
+                           capture_output=True)
+    video = next((line for line in probe.stderr.splitlines() if "Video:" in line), "")
+    if not re.search(rf"Video: theora\b.*\byuv420p\b.*\b{args.width}x{args.height}\b", video):
+        raise RuntimeError(f"Unexpected staged movie format: {target}: {video}")
     records.append(
         {
             "path": relative_name,

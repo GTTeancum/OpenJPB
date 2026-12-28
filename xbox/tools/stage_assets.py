@@ -48,10 +48,24 @@ if any(not isinstance(limit, int) or limit < 16 or limit & (limit - 1)
 limits = Limits(a.max_texture, a.front_texture, a.gpu_world_texture,
                 a.gpu_model_texture, ui_quality, gpu_levels)
 only = [prefix.strip('/').lower() + '/' for prefix in a.only] if a.only else None
+
+
+def unused(rel):
+    """Leftover source art in the retail download that the game never opens:
+    bucket archives, per-model texture folders beside MODEL/tga, and stray
+    source-control or backup files."""
+    parts = [part.lower() for part in rel.parts]
+    return (parts[0] == 'bucket' or rel.suffix.lower() == '.scc' or
+            '.codex-backup-' in parts[-1] or
+            (parts[0] == 'model' and len(parts) > 2 and parts[1] != 'tga'))
+
+
 records = []
-for f in sorted(source.rglob('*')):
-    if not f.is_file():
-        continue
+files = [f for f in sorted(source.rglob('*'))
+         if f.is_file() and not unused(f.relative_to(source))]
+for number, f in enumerate(files):
+    if number % 500 == 0:
+        print(f'progress {number} of {len(files)} files', flush=True)
     rel = f.relative_to(source)
     if rel.parts[0].lower() == 'movies':
         continue  # Movies are staged separately (stage_movies.py).
