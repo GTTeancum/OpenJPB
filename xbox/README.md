@@ -330,15 +330,19 @@ to the boss and attacks with Y/B (X uses an item), and logs the boss's
 energy and screenshots. `--finish` sets the boss to 1 energy afterwards and
 records its defeat sequence. `jpb_XboxBossTest` holds the live state.
 
-`boot_xemu.ps1 -GdbPort 9248` opens XEMU's GDB stub. `tools/xemu_pad.py`
-writes a remote pad record in the guest (two ports), reads guest counters
-through the monitor and takes native screenshots, e.g.
+`tools/xemu_pad.py` writes a remote pad record in the guest (two ports)
+straight into the running XEMU process, without pausing it, reads guest
+counters through the monitor and takes native screenshots, e.g.
 `python xbox/tools/xemu_pad.py "press A" "wait 60" "shot menu"`. A step
 prefixed `p2` drives port two; `poke` writes guest memory for fixtures
 (`poke nextLevel 2 1` completes the current level). `to_main_menu.ps1`,
 `to_level_select.ps1` and `cycle_level.ps1` script the common routes. The
 retail input path ignores the remote pad until a debugger writes its magic
 word.
+
+XEMU keeps the launching shell's output pipe open. When scripting
+`boot_xemu.ps1` or a script that calls it, send its output to a file or null;
+piping it (for example into `tail`) waits until XEMU closes.
 
 ## Display and movie work (2026-10-07)
 
@@ -556,10 +560,11 @@ Confirm the level intro at frame 30, 60 right frames starting at frame 60,
 The overlay reports frame, elapsed milliseconds, pad bits and motion ID.
 These counters support diagnosis, not a claim that combat is correct.
 
-Native capture currently uses the local OpenJKDF2ogx reference harness:
+Native capture uses `tools/xemu_native_screenshot.py`, which `xemu_pad.py` and
+`capture_smoke.py` call by default:
 
 ```powershell
-python 'C:/Programming/GitHub/OpenJKDF2ogx/scripts/xbox/xemu_native_screenshot.py' --pid <XEMU-PID> --xemu-exe 'C:/Games/Emulators/Xemu/xemu.exe' --screenshot-dir '<repo>/xbox/build/xemu/captures'
+python xbox/tools/xemu_native_screenshot.py --pid <XEMU-PID> --xemu-exe 'C:/Games/Emulators/Xemu/xemu.exe' --screenshot-dir '<repo>/xbox/build/xemu/captures'
 ```
 
 This requests XEMU's own screenshot facility; it does not capture the desktop
@@ -736,8 +741,14 @@ rays at frame 595 and the remaining stretched polygons still need comparison
 with the canonical PC renderer before visual parity can be claimed.
 
 The Xbox audio adapter now streams staged PCM WAV music through a bounded
-64 KiB ring alongside SDL sound effects. Its Xbox-local SDL AC97 driver queues
-eight buffers, and a dedicated thread polls the analog DMA descriptor pointer;
+64 KiB ring alongside SDL sound effects. Its Xbox-local SDL AC97 driver starts
+with a queue of four 128-frame buffers (11 ms; the queue length is the output
+delay) and lengthens it, up to 27, only while the engine keeps running dry, as
+it does in XEMU. A time-critical thread polls the analog
+DMA descriptor pointer every 2 ms. S/PDIF is fed the same buffers in lockstep,
+as stock nxdk does. `jpb_XboxAc97Depth`/`DepthMax` read the engine's own queue
+length ((LVI-CIV)&31)+1 and `jpb_XboxAc97DepthOver` counts polls where it held
+more than the driver's count (XEMU: max 4, 0 over);
 XEMU's digital DMA never drains and its analog completion interrupts were not
 reliable enough to sustain playback. A native AC97 capture without the recovery
 was silent; the current polling build produces sustained output with no observed

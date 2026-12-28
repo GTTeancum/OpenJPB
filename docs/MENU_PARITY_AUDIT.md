@@ -17,7 +17,7 @@ Canonical evidence is restricted to the installed PDB, the shipped `game.exe`, a
 | Player handoff | `0x04` / `0x05` | internal `playerCountSelectMdef` state | Retail entry immediately resets level and pushes Character Select | **Covered:** missing initializer restored; regression forbids exposing the internal stream in New Game |
 | Character Select | `0x0e` | `newMenu_P1CharacterSelect`, `newMenu_P2CharacterSelect` | New Game; confirm -> Level Select, cancel -> Main | **Covered:** direct owners, selection/tabs, saber toggle, ready state, reconnect panel, one/two-player routes, and rendering are tested |
 | Level Select | `0x1a` | `menu_drawLevelSelectScreen`, `levelSelectMdef` | Character Select; level confirm starts game, cancel unwinds | **Covered:** exact stream, entry state, four byte-exact movers, texture/depth/draw order, selectors, prompts, preview, fade, confirm, and cancel are tested |
-| Continue player count | `0x99` | `titlePlayerCountContinueMdef` | Main Continue; one/two players resume game | **Covered:** exact stream, both triggers, handoff, and settled rendering are tested |
+| Continue player count | `0x99` | `titlePlayerCountContinueMdef` | Main Continue; one or two players open Character Select, then Level Select | **Covered:** exact stream, both triggers, handoff, and settled rendering are tested |
 | Training | `0x0c` | `newMenu_Training` | Main Training; selection starts training, cancel returns | **Covered:** direct owner, input, route, and rendering are tested |
 | VS player count | `0x9c` | `titlePlayerCountVSMdef` | Main VS via destination `0x9d`; one/two controllers -> VS Character Select | **Covered:** exact stream, player ownership, transitions, and rendering are tested |
 | VS Character Select | `0x0d` | `newMenu_P2CharacterSelect(1)` | VS Player Count; confirm starts VS, cancel returns | **Covered; glyph alignment live-approved:** direct owner, two-player state, transitions, exact keyboard-tab positions, Space/Enter acceptance, rendering, and arena handoff are tested; arena handoff remains pending live review |
@@ -50,6 +50,7 @@ Canonical evidence is restricted to the installed PDB, the shipped `game.exe`, a
 - Restored the direct Controls call graph and removed required-material suppression; states `0x23` and `0x24` are ownership variants of the same full controls page, not two visual submenus.
 - Restored Language's direct mutation, text rebuild, cue, and return sequence.
 - Restored Video's dynamic resolution presentation and live apply path, then synchronized fresh startup to the active valid display mode so a 1080p framebuffer cannot report 640x480.
+- Restored the main-menu slide rounding (`0xCD610`): the moved offset is truncated, not the step. The slide blocks input, and at 720p and several other sizes it had run long enough to drop a quick second press.
 - Restored the conditional Register URL action and its immediate return to Main.
 
 ## Regression And Visual Proof

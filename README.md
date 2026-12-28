@@ -58,8 +58,8 @@ The repository currently contains:
 - PDB/Ghidra inventory tooling under `tools/` and `ghidra_scripts/`.
 - Reconstruction notes and review evidence under `docs/`.
 
-The active milestone is PC reconstruction and validation. Console or nxdk work
-is intentionally gated until the PC target is approved.
+PC and original Xbox (nxdk) builds are both maintained from the same gameplay
+source; Xbox-only code lives under `xbox/` (see [xbox/README.md](xbox/README.md)).
 
 See:
 
@@ -96,6 +96,19 @@ cmake -S . -B build `
 cmake --build build --config Release
 ctest --test-dir build -C Release -L real_assets --output-on-failure
 ```
+
+Tests named `jpb_pc_*` launch the game itself; the rest are quick unit tests.
+To run one game at a time, split them:
+
+```powershell
+ctest --test-dir build -C Release -j8 -E "^jpb_pc_"
+ctest --test-dir build -C Release -j1 -R "^jpb_pc_"
+```
+
+Scripted front-end tests must include every confirmation the game asks for: a
+story level needs one press to skip its movie and another to dismiss the mission
+briefing, and in two-player character select each player confirms on their own
+device.
 
 ## Run
 
