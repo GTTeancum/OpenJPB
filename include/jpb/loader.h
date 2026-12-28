@@ -66,6 +66,8 @@ char *loader_GetEnemyName(int index);
 char *loader_GetLevelName(void);
 char *loader_GetModelName(int index);
 void loader_LevelLoad(void);
+/* Camera-record patches loader_LevelLoad applies per level. */
+void jpb_LoaderApplyLevelCameraSpecials(int level);
 
 #ifdef JPB_LOADER_TESTING
 typedef int (*JPBLoaderEnemyCreateTestHook)(

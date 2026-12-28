@@ -1510,9 +1510,9 @@ int CalcNewBox(int h1, FVECTOR4 *frustplane, FVECTOR4 *box)
     FVECTOR horizontal;
     int index;
 
-    p.vx = gpWorld->start.vx;
+    p.vx = gpWorld->location.vx;
     p.vy = h1;
-    p.vz = gpWorld->start.vz;
+    p.vz = gpWorld->location.vz;
     for (index = 0; index < 4; ++index) {
         horizontal.vx = frustplane[index].vx;
         horizontal.vy = 0.0f;

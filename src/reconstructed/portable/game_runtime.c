@@ -2299,14 +2299,10 @@ static int game_runtime_load_authored_cameras(
         runtime->world->aBkDolly,
         runtime->world->aDolly,
         sizeof(runtime->world->aDolly));
-    /*
-     * Hangar's exact startPos is framed by authored dolly 80.  The local
-     * floor collision record resolves to camera 1, which frames the
-     * waterfall terrace and drops the player out of the gameplay view at
-     * startup.
-     */
-    runtime->world->currentDolly =
-        level_index == 9 ? 80 : 0;
+    jpb_LoaderApplyLevelCameraSpecials(level_index);
+    /* game_initVar(3) leaves the cleared WorldData dolly; the first
+     * camera_SetCameras resolves the authored one. */
+    runtime->world->currentDolly = 0;
     runtime->authoredCameraDolly =
         runtime->world->currentDolly;
     return 1;
@@ -3442,7 +3438,9 @@ static int game_runtime_build_authored_camera(
         !runtime->collisionReady) {
         return 0;
     }
-    gCamera = runtime->camera;
+    /* gCamera is the one owner, as in retail. runtime->camera is only a copy
+     * for diagnostics: restoring gCamera from it discarded the camera cut
+     * that enemy_CheckTeleport makes after the frame's copy is taken. */
     camera_SetCameras();
     runtime->camera = gCamera;
     {
@@ -3479,26 +3477,6 @@ static int game_runtime_build_authored_camera(
     runtime->cameraCollisionFraction = 1.0f;
     ++runtime->authoredCameraFrameCount;
     return 1;
-}
-
-/*
- * Mini2's recovered Kaadu owner (ai_Kadu) publishes gJarJarPos and selects
- * camera type 6 every gameplay tick. Publish the live rider position before
- * authored AI runs so the first camera tick cannot observe the PDB global's
- * zero-initialized address; ai_Kadu then supersedes it from the mounted rider
- * pair and maPhysicsData[2..3].
- */
-static void game_runtime_publish_level_camera_owner(
-    JPBGameRuntime *runtime)
-{
-    if (runtime == NULL || runtime->physics == NULL ||
-        (int)(int8_t)LevelSelect != 12) {
-        return;
-    }
-    gJarJarPos.vx = (int16_t)(int32_t)runtime->physics->pos.vx;
-    gJarJarPos.vy = (int16_t)(int32_t)runtime->physics->pos.vy;
-    gJarJarPos.vz = (int16_t)(int32_t)runtime->physics->pos.vz;
-    camera_SetCurrentCameraType(6);
 }
 
 static int game_runtime_build_camera(JPBGameRuntime *runtime)
@@ -8056,6 +8034,22 @@ void jpb_GameRuntimeShutdown(JPBGameRuntime *runtime)
     memset(runtime, 0, sizeof(*runtime));
 }
 
+static int game_runtime_step_camera(JPBGameRuntime *runtime)
+{
+    double started = game_runtime_wall_seconds();
+
+    if (!game_runtime_build_camera(runtime)) {
+        return 0;
+    }
+    gCamera = runtime->camera;
+    game_runtime_record_duration(
+        NULL,
+        &runtime->profileLastCameraSeconds,
+        &runtime->profileMaxCameraSeconds,
+        game_runtime_wall_seconds() - started);
+    return 1;
+}
+
 int jpb_GameRuntimeFrame(
     JPBGameRuntime *runtime,
     float elapsed_seconds,
@@ -8075,6 +8069,7 @@ int jpb_GameRuntimeFrame(
     MATRIX *view = NULL;
     JPBGameRuntimeFrameContext context;
     int animation_index;
+    int camera_after_scene;
     int enemy_frame_processed;
     double frame_started;
     double stage_started;
@@ -8242,17 +8237,25 @@ int jpb_GameRuntimeFrame(
             maAnimationData[animation_index].animFrameIndex;
     }
 
-    game_runtime_publish_level_camera_owner(runtime);
-    stage_started = game_runtime_wall_seconds();
-    if (!game_runtime_build_camera(runtime)) {
+    /* ai_Kadu owns the race camera's type and target. Only a host fixture
+     * that starts level 12 without loading any enemies has no owner. */
+    if (runtime->enemyState == NULL && runtime->physics != NULL &&
+        (int)(int8_t)LevelSelect == 12) {
+        gJarJarPos.vx = (int16_t)(int32_t)runtime->physics->pos.vx;
+        gJarJarPos.vy = (int16_t)(int32_t)runtime->physics->pos.vy;
+        gJarJarPos.vz = (int16_t)(int32_t)runtime->physics->pos.vz;
+        camera_SetCurrentCameraType(6);
+    }
+    /* game_OneGameLoop (retail 0xA8BC3) renders level 8 before it moves the
+     * camera and every other level after. A direct level start has not had
+     * menu_handleObjectiveMessage's camera_SetCameras, so seat it once. */
+    camera_after_scene =
+        GameStruct.CurrentLevel == 8 &&
+        (runtime->authoredCameraFrameCount != 0 ||
+         (gCamera.viewType & UINT32_C(0x1000)) != 0);
+    if (!camera_after_scene && !game_runtime_step_camera(runtime)) {
         return JPB_GAME_RUNTIME_RENDER_FAILED;
     }
-    game_runtime_record_duration(
-        NULL,
-        &runtime->profileLastCameraSeconds,
-        &runtime->profileMaxCameraSeconds,
-        game_runtime_wall_seconds() - stage_started);
-    gCamera = runtime->camera;
     memset(&context.depthBuffer, 0, sizeof(context.depthBuffer));
     context.runtime = runtime;
     context.framebuffer = framebuffer;
@@ -8279,6 +8282,9 @@ int jpb_GameRuntimeFrame(
     if (context.result != JPB_GAME_RUNTIME_OK) {
         return context.result;
     }
+    if (camera_after_scene && !game_runtime_step_camera(runtime)) {
+        return JPB_GAME_RUNTIME_RENDER_FAILED;
+    }
     ++runtime->profileFrameCount;
     game_runtime_observe_player_lifecycle(runtime);
 #if defined(JPB_XBOX)
@@ -8294,6 +8300,13 @@ int jpb_GameRuntimeFrame(
     jpb_XboxMenuMs = (unsigned)((game_runtime_wall_seconds() - stage_started) * 1000.0);
     jpb_XboxRuntimeStage=3;
 #endif
+    /* Retail order: game_OneGameLoop ends with enemy_CheckTeleport and
+     * scene_postRender, and only then does game_gPlayTheGame run the
+     * death/continue/reset stage. Resetting first applied a pending teleport
+     * offset to the respawned players, and promoting gSCENE_READY afterwards
+     * cancelled the frame the reset holds while the camera re-seats. */
+    enemy_CheckTeleport();
+    scene_postRender();
 #if defined(JPB_XBOX)
     stage_started = game_runtime_wall_seconds();
 #endif
@@ -8408,7 +8421,6 @@ int jpb_GameRuntimeFrame(
     if (context.result != JPB_GAME_RUNTIME_OK) {
         return context.result;
     }
-    enemy_CheckTeleport();
 #if defined(JPB_XBOX)
     jpb_XboxRuntimeStage=7;
 #endif
@@ -8640,8 +8652,6 @@ int jpb_GameRuntimeFrame(
         &runtime->profileLastEffectsSeconds,
         &runtime->profileMaxEffectsSeconds,
         game_runtime_wall_seconds() - effects_started);
-    /* Return post-frame state to its exact PDB-named scene owner. */
-    scene_postRender();
 #if defined(JPB_XBOX)
     jpb_XboxRuntimeStage=8;
 #endif

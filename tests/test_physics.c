@@ -1967,8 +1967,8 @@ static int test_contact_geometry_helpers(void)
 
     memset(&world_data, 0, sizeof(world_data));
     memset(frustplane, 0, sizeof(frustplane));
-    world_data.start.vx = 10;
-    world_data.start.vz = 30;
+    world_data.location.vx = 10;
+    world_data.location.vz = 30;
     gpWorld = &world_data;
     frustplane[0].vx = 3.0f;
     frustplane[0].vy = 4.0f;

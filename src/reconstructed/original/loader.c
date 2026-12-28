@@ -252,8 +252,41 @@ static void loader_PostCreatePlayer(playerObject *pPlayer);
 static void loader_loadEnemies(unsigned level);
 static geomData *loader_loadJediBMD(int pnum);
 
+/* The camera half of loader_LevelLoad's level switch. The portable runtime's
+ * direct level start loads the same .cam file and needs the same patches. */
+void jpb_LoaderApplyLevelCameraSpecials(int level)
+{
+    switch (level) {
+    case 4:
+        gpWorld->aDolly[19].flags |= UINT32_C(0x2000);
+        gpWorld->aBkDolly[19].flags |= UINT32_C(0x2000);
+        break;
+    case 5:
+        gpWorld->aDolly[39].flags |= UINT32_C(0x2000);
+        gpWorld->aBkDolly[39].flags |= UINT32_C(0x2000);
+        break;
+    case 11:
+        gpWorld->aDolly[8].flags |= UINT32_C(0x2000);
+        gpWorld->aBkDolly[8].flags |= UINT32_C(0x2000);
+        break;
+    case 12:
+        gpWorld->aDolly[0].flags = 0;
+        gpWorld->aDolly[0].offset.vx -= 0x52d0;
+        gpWorld->aDolly[0].offset.vy -= 0x02bc;
+        gpWorld->aDolly[0].offset.vz -= 0x0064;
+        gpWorld->aBkDolly[0].flags = 0;
+        gpWorld->aBkDolly[0].offset.vx -= 0x52d0;
+        gpWorld->aBkDolly[0].offset.vy -= 0x02bc;
+        gpWorld->aBkDolly[0].offset.vz -= 0x0064;
+        break;
+    default:
+        break;
+    }
+}
+
 static void loader_ApplyLevelLoadSpecials(int level)
 {
+    jpb_LoaderApplyLevelCameraSpecials(level);
     switch (level) {
     case 0:
         LoadBackdrop(
@@ -278,15 +311,13 @@ static void loader_ApplyLevelLoadSpecials(int level)
         (void)game_gSetGameFlags(UINT32_C(0x01000000));
         break;
     case 4:
-        gpWorld->aDolly[19].flags |= UINT32_C(0x2000);
-        gpWorld->aBkDolly[19].flags |= UINT32_C(0x2000);
         LoadBackdrop(
             (char *)resource_getPath("dj_pic.bck", JPB_RESOURCE_BACKDROP),
             0x80);
         break;
     case 5:
-        gpWorld->aDolly[39].flags |= UINT32_C(0x2000);
-        gpWorld->aBkDolly[39].flags |= UINT32_C(0x2000);
+    case 11:
+    case 12:
         break;
     case 9:
         (void)game_gSetGameFlags(UINT32_C(0x01000000));
@@ -295,20 +326,6 @@ static void loader_ApplyLevelLoadSpecials(int level)
         LoadBackdrop(
             (char *)resource_getPath("core.bck", JPB_RESOURCE_BACKDROP),
             0x80);
-        break;
-    case 11:
-        gpWorld->aDolly[8].flags |= UINT32_C(0x2000);
-        gpWorld->aBkDolly[8].flags |= UINT32_C(0x2000);
-        break;
-    case 12:
-        gpWorld->aDolly[0].flags = 0;
-        gpWorld->aDolly[0].offset.vx -= 0x52d0;
-        gpWorld->aDolly[0].offset.vy -= 0x02bc;
-        gpWorld->aDolly[0].offset.vz -= 0x0064;
-        gpWorld->aBkDolly[0].flags = 0;
-        gpWorld->aBkDolly[0].offset.vx -= 0x52d0;
-        gpWorld->aBkDolly[0].offset.vy -= 0x02bc;
-        gpWorld->aBkDolly[0].offset.vz -= 0x0064;
         break;
     default:
         (void)game_gClrGameFlags(UINT32_C(0x01000000));

@@ -706,6 +706,8 @@ int camera_SetCameraPos(int camera_type)
                 0.5f);
         } else if (jpb_current_camera_type == 2) {
             height = (int32_t)physics1->validairground;
+        } else if (jpb_current_camera_type == 5) {
+            height = 0;
         } else {
             height = (int32_t)physics0->validairground;
         }
@@ -1040,49 +1042,6 @@ static int camera_StuffCamera(
         cameralead = DOT12(&camera_direction, &normalized_lead);
     }
 
-    if ((flags & UINT32_C(0x400)) == 0 &&
-        leading != 0 && gGlobalFrameRate != 0 && level != 12) {
-        _svector movement;
-        int32_t speed;
-        int32_t lead_speed = flexmul(0x24a, gGlobalFrameRate);
-        int32_t lead_slowdown = flexmul(0x100, gGlobalFrameRate);
-        int32_t decay =
-            0x1000 - flexmul(0x18c, gGlobalFrameRate);
-
-        if (cameralead > 0) {
-            lead_speed += camera_trunc_divide_power_two(cameralead, 4);
-        }
-        movement.vx = camera_low_i16((int32_t)physics->mov.vx);
-        movement.vy = camera_low_i16((int32_t)physics->mov.vy);
-        movement.vz = camera_low_i16((int32_t)physics->mov.vz);
-        if (camera_type == 0) {
-            movement.vx = camera_average_movement(
-                movement.vx, physics2->mov.vx);
-            movement.vy = camera_average_movement(
-                movement.vy, physics2->mov.vy);
-            movement.vz = camera_average_movement(
-                movement.vz, physics2->mov.vz);
-        }
-        speed = normalize_svector(&movement, &movement);
-        movement.vy = 0;
-        {
-            int32_t scale =
-                camera_wrap_multiply(speed, lead_speed) / lead_slowdown;
-
-            if (speed != 0) {
-                lead.vx = camera_low_i16(
-                    (int32_t)lead.vx +
-                    flexmul(movement.vx, scale));
-                lead.vz = camera_low_i16(
-                    (int32_t)lead.vz +
-                    flexmul(movement.vz, scale));
-            }
-        }
-        lead.vy = 0;
-        lead.vx = camera_low_i16(flexmul(lead.vx, decay));
-        lead.vz = camera_low_i16(flexmul(lead.vz, decay));
-    }
-
     if ((flags & UINT32_C(0x400)) != 0) {
         (void)debug_printf("\ncutscene on!!!!!!!\n");
         focus_x = dolly->offset.vx + dolly->slackx;
@@ -1122,14 +1081,14 @@ static int camera_StuffCamera(
                 streetsending = 1;
                 streetsendcampos = focus_x;
                 streetsendcamang =
-                    0x200 - flexmul(8, gGlobalFrameRate);
+                    0x200 - flexmul12(8, gGlobalFrameRate);
             } else {
                 if (streetsendcamang > 0x140) {
                     streetsendcamang -=
-                        flexmul(4, gGlobalFrameRate);
+                        flexmul12(4, gGlobalFrameRate);
                 }
                 streetsendcampos -=
-                    flexmul(0x24, gGlobalFrameRate);
+                    flexmul12(0x24, gGlobalFrameRate);
                 focus_x = streetsendcampos;
                 pitch = streetsendcamang;
             }
@@ -1160,11 +1119,54 @@ static int camera_StuffCamera(
             ((flags & UINT32_C(0x10)) == 0
                  ? dolly->offset.vz
                  : 0);
-        if (uberLock != 0) {
+        /* Retail 0x24E36 drops the dolly offset under uberLock only for the
+         * player-following types; the shared-position types keep it. */
+        if (uberLock != 0 && camera_type >= 0 && camera_type <= 2) {
             focus_x = position->vx;
             focus_z = position->vz;
         }
+        /* Retail 0x24E70: neither cutscenes nor the street view reach the
+         * lead update, so both leave the stored lead untouched. */
         if (leading != 0 && gGlobalFrameRate != 0 && level != 12) {
+            _svector movement;
+            int32_t speed;
+            int32_t lead_speed = flexmul(0x24a, gGlobalFrameRate);
+            int32_t lead_slowdown = flexmul(0x100, gGlobalFrameRate);
+            int32_t decay =
+                0x1000 - flexmul(0x18c, gGlobalFrameRate);
+
+            if (cameralead > 0) {
+                lead_speed += camera_trunc_divide_power_two(cameralead, 4);
+            }
+            movement.vx = camera_low_i16((int32_t)physics->mov.vx);
+            movement.vy = camera_low_i16((int32_t)physics->mov.vy);
+            movement.vz = camera_low_i16((int32_t)physics->mov.vz);
+            if (camera_type == 0) {
+                movement.vx = camera_average_movement(
+                    movement.vx, physics2->mov.vx);
+                movement.vy = camera_average_movement(
+                    movement.vy, physics2->mov.vy);
+                movement.vz = camera_average_movement(
+                    movement.vz, physics2->mov.vz);
+            }
+            speed = normalize_svector(&movement, &movement);
+            movement.vy = 0;
+            {
+                int32_t scale =
+                    camera_wrap_multiply(speed, lead_speed) / lead_slowdown;
+
+                if (speed != 0) {
+                    lead.vx = camera_low_i16(
+                        (int32_t)lead.vx +
+                        flexmul(movement.vx, scale));
+                    lead.vz = camera_low_i16(
+                        (int32_t)lead.vz +
+                        flexmul(movement.vz, scale));
+                }
+            }
+            lead.vy = 0;
+            lead.vx = camera_low_i16(flexmul(lead.vx, decay));
+            lead.vz = camera_low_i16(flexmul(lead.vz, decay));
             focus_x += lead.vx;
             focus_z += lead.vz;
         }
@@ -1191,8 +1193,30 @@ static int camera_StuffCamera(
                 break;
             }
         }
+    }
 
-        if (uberLock == 0 && camera_type != 5 && level != 12) {
+    if ((flags & UINT32_C(0x400)) == 0) {
+        /* Retail 0x25041 applies the uberLock box to every camera type. */
+        if (uberLock != 0) {
+            if (uberXRange != 0) {
+                focus_x = camera_clamp(
+                    focus_x,
+                    dolly->offset.vx + uberPos.vx - uberXRange,
+                    dolly->offset.vx + uberPos.vx + uberXRange);
+            }
+            if ((flags & UINT32_C(0x1000)) != 0) {
+                focus_y = camera_clamp(
+                    focus_y + dolly->offy,
+                    dolly->offset.vy - dolly->slacky,
+                    dolly->offset.vy + dolly->slacky);
+            }
+            if (uberZRange != 0) {
+                focus_z = camera_clamp(
+                    focus_z,
+                    dolly->offset.vz + uberPos.vz - uberZRange,
+                    dolly->offset.vz + uberPos.vz + uberZRange);
+            }
+        } else if (camera_type != 5 && level != 12) {
             if ((flags & UINT32_C(0x8)) != 0) {
                 int32_t candidate = focus_x + dolly->offx;
                 int32_t minimum =
@@ -1222,25 +1246,6 @@ static int camera_StuffCamera(
                         ? dolly->offset.vz + dolly->slackz
                         : candidate;
                 focus_z = camera_clamp(candidate, minimum, maximum);
-            }
-        } else if (uberLock != 0) {
-            if (uberXRange != 0) {
-                focus_x = camera_clamp(
-                    focus_x,
-                    dolly->offset.vx + uberPos.vx - uberXRange,
-                    dolly->offset.vx + uberPos.vx + uberXRange);
-            }
-            if ((flags & UINT32_C(0x1000)) != 0) {
-                focus_y = camera_clamp(
-                    focus_y + dolly->offy,
-                    dolly->offset.vy - dolly->slacky,
-                    dolly->offset.vy + dolly->slacky);
-            }
-            if (uberZRange != 0) {
-                focus_z = camera_clamp(
-                    focus_z,
-                    dolly->offset.vz + uberPos.vz - uberZRange,
-                    dolly->offset.vz + uberPos.vz + uberZRange);
             }
         }
     }
