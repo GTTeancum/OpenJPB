@@ -1,5 +1,9 @@
 # OpenJPB
 
+[![Star Wars Episode I: Jedi Power Battles Original Xbox box art: full back, spine and front sleeve](docs/artwork/xbox-full-sleeve.jpg)](docs/artwork/xbox-full-sleeve.jpg)
+
+[Print-ready sleeve and disc, editable files, and XBMC4Gamers artwork](docs/artwork/)
+
 OpenJPB is a dependency-light replacement engine for the Windows release of
 *Star Wars: Episode I: Jedi Power Battles*.
 
