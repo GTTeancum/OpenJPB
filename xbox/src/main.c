@@ -409,6 +409,14 @@ static void read_players(int in_menu, float *axis_x, float *axis_y)
     player1InputType=1;
     player2InputType=1;
     p2Connected=jpb_XboxControllerConnected(1);
+    /* checkP2Device sets bit 1 when player two joins; it stays set for the
+       two-player session (the pause and controls menus test it). */
+    if(GameStruct.NumPlayers!=2)padExist=1;
+    else if(p2Connected)padExist|=2;
+    /* UpdateJoyDevices / AddControllerDevice: losing player two's pad raises
+       the reconnect prompt, attaching one clears it. */
+    if(GameStruct.NumPlayers!=2 || p2Connected)p2Disconnected=0;
+    else if(padExist&2)P2Disconnected();
 }
 
 /* Host transitions recovered by the PC port (pc_front_end_requests_*). The
@@ -527,6 +535,9 @@ static void run_front_end(int *level_index, int *game_mode)
                     controller_bits=JPB_PAD_COMBO_SOUTH;
                     jpb_XboxUiSmokeStep=i+1;
                 }
+            /* Menus not in the list: confirm the default choice. */
+            if(!controller_bits && smoke_mode_frames && smoke_mode_frames%90==0)
+                controller_bits=JPB_PAD_COMBO_SOUTH;
         }
         deltaTime=1.0f/60.0f;
         if(gpu_initialized){
@@ -601,15 +612,84 @@ static void player_asset_paths(int model,char *cad,char *bmd,char *cmb,
     size_t capacity)
 {
     const JPBModCharacter *mod=jpb_ModCharacterById(model);
+    const char *cad_name,*bmd_name,*cmb_name;
     if(mod){
         snprintf(cad,capacity,"%s",mod->cad);
         snprintf(bmd,capacity,"%s",mod->bmd);
         snprintf(cmb,capacity,"%s",mod->cmb);
         return;
     }
-    snprintf(cad,capacity,"D:\\res\\animation\\%s.cad",sModelNames[model]);
-    snprintf(bmd,capacity,"D:\\res\\MODEL\\%s.bmd",sModelNames[model]);
-    snprintf(cmb,capacity,"D:\\res\\combo\\%s.cmb",sModelNames[model]);
+    jpb_LoaderPlayerAssetNames(model,&cad_name,&bmd_name,&cmb_name);
+    snprintf(cad,capacity,"D:\\res\\animation\\%s.cad",cad_name);
+    snprintf(bmd,capacity,"D:\\res\\MODEL\\%s.bmd",bmd_name);
+    snprintf(cmb,capacity,"D:\\res\\combo\\%s.cmb",cmb_name);
+}
+
+/* The level-load hand-off's loading screen: menu_addTotal and
+   menu_killLoadScreen draw it and call __RenderLoad, which presents here
+   (PC pc_present_load_screen). A missing picture never fails the load. */
+volatile unsigned jpb_XboxLoadScreenFrames,jpb_XboxLoadScreenFailures,
+    jpb_XboxLoadScreenMs;
+static int present_load_screen(void *unused)
+{
+    JPBSoftwareFramebuffer fb=gpu_frontend_framebuffer();
+    DWORD started=GetTickCount();
+    (void)unused;
+    jpb_XboxGpuBegin();
+    jpb_XboxGpuSetCanvas(JPB_XBOX_FRONTEND_WIDTH,JPB_XBOX_FRONTEND_HEIGHT);
+    if(jpb_GameRuntimeRenderLoadScreen(&runtime,&fb)!=JPB_GAME_RUNTIME_OK)
+        ++jpb_XboxLoadScreenFailures;
+    jpb_XboxGpuPresent();
+    jpb_XboxAudioPump();
+    ++jpb_XboxLoadScreenFrames;
+    jpb_XboxLoadScreenMs+=GetTickCount()-started;
+    return 1;
+}
+
+/* Silence and the first loading-screen frame as soon as a level is chosen.
+   The Xbox loads the level, players and UI before the canonical constructor
+   (which draws the loading screen and stops the front-end music in
+   initXAstuff); that took long enough for the menu music to play on and
+   stutter. The front-end runtime and its title hooks still exist here. The
+   redraw is canonical; the fade, mode and bar total it advances are
+   restored so the constructor starts the screen exactly as before. */
+/* Diagnostic: [0] calls, [1] pictures loaded, [2] frames presented,
+   [3] present failures, [4] ms from here to the canonical constructor. */
+volatile unsigned jpb_XboxEarlyLoadScreen[5];
+static DWORD early_load_started;
+static void begin_level_load(void)
+{
+    unsigned frames=jpb_XboxLoadScreenFrames,failures=jpb_XboxLoadScreenFailures;
+    ++jpb_XboxEarlyLoadScreen[0];early_load_started=GetTickCount();
+    sound_StopAll();
+    jpb_XboxAudioStopMusic();
+    if(!gpu_initialized)return;
+    if(jpb_XboxUiLoadLoadScreen()){
+        int16_t art=menuVars.artloadPos;
+        int16_t mode=GameStruct.gameMode;
+        unsigned total=loadTotal;
+        uint32_t width=OptionStruct.ScreenWidth,height=OptionStruct.ScreenHeight;
+        float scale=scaleAdjustment,scale_mm=scaleAdjustmentMM;
+        JPBSoftwareFramebuffer fb=gpu_frontend_framebuffer();
+        menuVars.artloadPos=-256;loadTotal=0;
+        /* Lay out for the canvas present_load_screen draws on (it sets the
+           same size and scale before flushing). The front-end runtime
+           captures the draws but has no load-render hook, so the captured
+           frame is presented directly, after dropping the menu frame's
+           draws still captured so the menu does not show underneath. */
+        jpb_GameRuntimeDiscardCapturedDraws(&runtime);
+        OptionStruct.ScreenWidth=(uint32_t)fb.width;OptionStruct.ScreenHeight=(uint32_t)fb.height;
+        scaleAdjustment=getScaleAdjustment();scaleAdjustmentMM=getScaleAdjustmentMM();
+        menu_redrawLoadscreen();
+        present_load_screen(NULL);
+        OptionStruct.ScreenWidth=width;OptionStruct.ScreenHeight=height;
+        scaleAdjustment=scale;scaleAdjustmentMM=scale_mm;
+        menuVars.artloadPos=art;GameStruct.gameMode=mode;loadTotal=total;
+        ++jpb_XboxEarlyLoadScreen[1];
+        jpb_XboxEarlyLoadScreen[2]+=jpb_XboxLoadScreenFrames-frames;
+        jpb_XboxEarlyLoadScreen[3]+=jpb_XboxLoadScreenFailures-failures;
+    }else jpb_XboxTrace("early load screen pictures unavailable");
+    jpb_XboxUiFreeLoadScreen();
 }
 
 static void start_gameplay(int level, int game_mode)
@@ -645,6 +725,9 @@ static void start_gameplay(int level, int game_mode)
     jpb_XboxSessionPages[0]=free_pages();jpb_XboxSessionPool[0]=jpb_XboxMmStats[4];
     LevelSelect=(char)level;
     menu_levelSelect();
+    jpb_GameRuntimeCarryCampaign();
+    jpb_XboxUiRememberLoadScreen(level);
+    begin_level_load();
     jpb_GameRuntimeShutdown(&runtime);
     menuTexLoaded=0;
     memset(menuTextures,0,sizeof(menuTextures));
@@ -696,6 +779,17 @@ static void start_gameplay(int level, int game_mode)
     jpb_GameRuntimeUseUiTextureCache(&runtime);
     if(!jpb_XboxUiInit())fatal("Xbox UI platform initialization failed");
     if(!jpb_XboxUiLoadGameplay())fatal("Xbox gameplay UI load failed");
+    jpb_XboxLoadScreenFrames=jpb_XboxLoadScreenFailures=jpb_XboxLoadScreenMs=0;
+    if(gpu_initialized){
+        if(jpb_XboxUiLoadLoadScreen()){
+            set_title_render_hooks();
+            jpb_GameRuntimeSetLoadScreenPresentHook(&runtime,
+                present_load_screen,NULL);
+        }else{
+            jpb_XboxTrace("load screen pictures unavailable");
+            jpb_XboxUiFreeLoadScreen();
+        }
+    }
     /* Every mode loads the enemy classes: training levels 3-7 place enemies
        too (game_mode 2 is training, not "no enemies"). */
     {
@@ -706,11 +800,18 @@ static void start_gameplay(int level, int game_mode)
             jpb_GameRuntimeLastFailureStage(),
             jpb_GameRuntimeLastFailureDetail());
     }
+    jpb_XboxEarlyLoadScreen[4]=GetTickCount()-early_load_started;
     jpb_XboxFreePagesBeforeConstructor=free_pages();
     jpb_LoaderSetVisualLevelProvider(load_visual_level,&runtime);
     result=jpb_GameRuntimeRunCanonicalConstructor(&runtime);
     jpb_XboxLastLoadResult=result;
     jpb_XboxConstructorFileNotFound=gFileNotFound;
+    jpb_GameRuntimeSetLoadScreenPresentHook(&runtime,NULL,NULL);
+    jpb_GameRuntimeSetTitleScreenDrawRenderHook(&runtime,NULL,NULL);
+    jpb_GameRuntimeSetTitleTextDrawRenderHook(&runtime,NULL,NULL);
+    jpb_XboxUiFreeLoadScreen();
+    jpb_XboxTrace("load screen frames %u failures %u ms %u",
+        jpb_XboxLoadScreenFrames,jpb_XboxLoadScreenFailures,jpb_XboxLoadScreenMs);
     {
         const char *stage=jpb_GameRuntimeLastFailureStage();
         if (strstr(stage,"loader-chain"))jpb_XboxLastLoadFailureCode=1;
@@ -1231,12 +1332,14 @@ int main(void)
             jpb_GameRuntimeLastFailureDetail());
     menuTexLoaded=0;
     menu_mainInitMenu(0);
+    jpb_GameRuntimeBeginSession();
     jpb_XboxSaveLoadGame();
     if(title_smoke){introPlayed=1;menuVars.titleArt=1;}
     set_title_render_hooks();
     if(!menuTexLoaded || !menuTextures[4] || !menuTextures[242])
         fatal("Front-end texture publication failed");
     if(skip_frontend){
+        newGameGameInit();
         GameStruct.NumPlayers=start_characters[1][0]?2:1;
         GameStruct.ModelSelect[0]=0;
         for(int player=0;player<2;++player){

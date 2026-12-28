@@ -32,6 +32,11 @@ extern char *maModelData[JPB_MODEL_NAME_COUNT];
 extern char *sModelNames[JPB_MODEL_NAME_COUNT];
 extern char *sObiNames[JPB_ACTOR_NAME_COUNT];
 extern modelAnimConnect model_anim_table[JPB_ACTOR_NAME_COUNT];
+/* Resource stems a stock player model loads, by the name rules of
+ * loader_LoadJediCAD, loader_loadJediBMD and loader_LoadJediCMB, for hosts
+ * that open the files before the canonical loader runs. */
+void jpb_LoaderPlayerAssetNames(
+    int model, const char **cad, const char **bmd, const char **cmb);
 /* Exact PDB globals at matched-PC RVAs 0x508580 and 0x10D7E28. */
 extern int gotJPX;
 extern ufbx_scene *scene;

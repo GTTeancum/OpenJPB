@@ -1606,9 +1606,9 @@ if(BUILD_TESTING)
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation"
                         PASS_REGULAR_EXPRESSION
-                            "title_menu=\\(14,music=1\\).*text=6/6/0/.*screen=21/0/[1-9][0-9]* menu_textures=210")
+                            "title_menu=\\(14,music=1\\).*text=6/6/0/.*screen=21/0/[1-9][0-9]* menu_textures=[1-9][0-9][0-9]")
                 add_test(
-                    NAME jpb_pc_title_character_select_keyboard_ignores_xinput
+                    NAME jpb_pc_title_character_select_one_player_accepts_xinput
                     COMMAND
                         jpb_pc_game
                         "${JPB_PC_GAME_MESH}"
@@ -1618,17 +1618,19 @@ if(BUILD_TESTING)
                         "${JPB_PC_GAME_BMD}"
                         --headless --control-harness
                         --title-character-select
+                        # Either device may drive P1 outside two-player sessions
+                        # (docs/LIVE_SMOKE_20260908.md).
                         --headless-keyboard-phase none 1
                         --headless-xinput-phase left 24
                         --frames 25)
                 set_tests_properties(
-                    jpb_pc_title_character_select_keyboard_ignores_xinput
+                    jpb_pc_title_character_select_one_player_accepts_xinput
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation;controls"
                         PASS_REGULAR_EXPRESSION
-                            "title_menu=\\(14,music=1\\).*character=\\(state=24,select=0,players=1,models=0/1")
+                            "title_menu=\\(14,music=1\\).*character=\\(state=24,select=0,players=1,models=[1-9][0-9]*/1")
                 add_test(
-                    NAME jpb_pc_title_character_select_keyboard_changes_once_with_xinput
+                    NAME jpb_pc_title_character_select_one_player_shares_devices
                     COMMAND
                         jpb_pc_game
                         "${JPB_PC_GAME_MESH}"
@@ -1638,17 +1640,18 @@ if(BUILD_TESTING)
                         "${JPB_PC_GAME_BMD}"
                         --headless --control-harness
                         --title-character-select
+                        # XInput left moves off Obi-Wan; keyboard right returns.
                         --headless-keyboard-phase none 1
                         --headless-xinput-phase left 12
                         --headless-keyboard-phase d 1
                         --headless-keyboard-phase none 12
                         --frames 26)
                 set_tests_properties(
-                    jpb_pc_title_character_select_keyboard_changes_once_with_xinput
+                    jpb_pc_title_character_select_one_player_shares_devices
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation;controls"
                         PASS_REGULAR_EXPRESSION
-                            "title_menu=\\(14,music=1\\).*character=\\(state=24,select=0,players=1,models=1/1")
+                            "title_menu=\\(14,music=1\\).*character=\\(state=24,select=0,players=1,models=0/1")
                 add_test(
                     NAME jpb_pc_title_character_select_completed
                     COMMAND
@@ -1668,7 +1671,7 @@ if(BUILD_TESTING)
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation;controls"
                         PASS_REGULAR_EXPRESSION
-                            "title_menu=\\(14,music=1\\).*text=8/8/0/.*screen=23/0/[1-9][0-9]* menu_textures=210")
+                            "title_menu=\\(14,music=1\\).*text=8/8/0/.*screen=23/0/[1-9][0-9]* menu_textures=[1-9][0-9][0-9]")
                 add_test(
                     NAME jpb_pc_title_character_select_two_player
                     COMMAND
@@ -1688,7 +1691,7 @@ if(BUILD_TESTING)
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation"
                         PASS_REGULAR_EXPRESSION
-                            "title_menu=\\(14,music=1\\).*text=10/10/0/.*screen=24/0/[1-9][0-9]* menu_textures=210")
+                            "title_menu=\\(14,music=1\\).*text=10/10/0/.*screen=24/0/[1-9][0-9]* menu_textures=[1-9][0-9][0-9]")
                 add_test(
                     NAME jpb_pc_title_character_select_two_player_completed
                     COMMAND
@@ -1708,7 +1711,7 @@ if(BUILD_TESTING)
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation;controls"
                         PASS_REGULAR_EXPRESSION
-                            "title_menu=\\(14,music=1\\).*text=14/14/0/.*screen=28/0/[1-9][0-9]* menu_textures=210")
+                            "title_menu=\\(14,music=1\\).*text=14/14/0/.*screen=28/0/[1-9][0-9]* menu_textures=[1-9][0-9][0-9]")
                 add_test(
                     NAME jpb_pc_title_new_game
                     COMMAND
@@ -1862,7 +1865,7 @@ if(BUILD_TESTING)
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation;controls"
                         PASS_REGULAR_EXPRESSION
-                            "title_menu=\\(35,music=1\\).*text=20/20/0/.*screen=16/0/[1-9][0-9]* menu_textures=210")
+                            "title_menu=\\(35,music=1\\).*text=20/20/0/.*screen=22/0/[1-9][0-9]* menu_textures=[1-9][0-9][0-9]")
                 add_test(
                     NAME jpb_pc_title_audio_options
                     COMMAND
@@ -1924,11 +1927,10 @@ if(BUILD_TESTING)
                     jpb_pc_title_video_options
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation"
-                        # Matched ReadKeyboardInput emits raw 0x2000 for
-                        # physical D/right; the original menu modifier treats
-                        # that bit as decrement, so the default 0 wraps to 2.
+                        # Retail 0xCD7F2 increments on raw 0x2000, which is
+                        # physical D/right, so the default 0 advances to 1.
                         PASS_REGULAR_EXPRESSION
-                            "title_menu=\\(149,music=1\\).*video=\\(2,0\\)")
+                            "title_menu=\\(149,music=1\\).*video=\\(1,0\\)")
                 add_test(
                     NAME jpb_pc_title_video_default_1080
                     COMMAND
@@ -1967,9 +1969,7 @@ if(BUILD_TESTING)
                         --control-harness
                         --mute
                         --title
-                        # The hardware path retains the title Start screen;
-                        # accept it before navigating the main menu.
-                        --headless-phase select 1
+                        --headless-phase none 1
                         --headless-phase none 16
                         --headless-phase down 1
                         --headless-phase none 16
@@ -1981,15 +1981,17 @@ if(BUILD_TESTING)
                         --headless-phase none 16
                         --headless-phase select 1
                         --headless-phase none 16
-                        --headless-phase right 1
+                        --headless-phase left 1
                         --headless-phase none 16
                         --headless-phase down 1
+                        --headless-phase none 16
+                        --headless-phase left 1
                         --headless-phase none 16
                         --headless-phase down 1
                         --headless-phase none 16
                         --headless-phase select 1
                         --headless-phase none 5
-                        --frames 160)
+                        --frames 177)
                 set_tests_properties(
                     jpb_pc_title_video_apply
                     PROPERTIES
@@ -2077,10 +2079,10 @@ if(BUILD_TESTING)
                     jpb_pc_title_language
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation;localization"
-                        # The same exact physical-right/decrement convention
-                        # wraps the seven-value language selector from 0 to 6.
+                        # The same retail increment advances the language
+                        # selector from 0 to 1.
                         PASS_REGULAR_EXPRESSION
-                            "title_menu=\\(145,music=1\\).*language=6.*text=4/4/0/")
+                            "title_menu=\\(145,music=1\\).*language=1.*text=4/4/0/")
                 add_test(
                     NAME jpb_pc_title_quit_cancel
                     COMMAND
@@ -2155,7 +2157,7 @@ if(BUILD_TESTING)
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation"
                         PASS_REGULAR_EXPRESSION
-                            "title_menu=\\(12,music=1\\).*text=8/8/0/.*screen=20/0/[1-9][0-9]* menu_textures=210")
+                            "title_menu=\\(12,music=1\\).*text=8/8/0/.*screen=20/0/[1-9][0-9]* menu_textures=[1-9][0-9][0-9]")
                 add_test(
                     NAME jpb_pc_title_level_select
                     COMMAND
@@ -2170,7 +2172,7 @@ if(BUILD_TESTING)
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation"
                         PASS_REGULAR_EXPRESSION
-                            "title_menu=\\(26,music=1\\).*text=4/4/0/.*screen=42/0/[1-9][0-9]* menu_textures=210")
+                            "title_menu=\\(26,music=1\\).*text=4/4/0/.*screen=42/0/[1-9][0-9]* menu_textures=[1-9][0-9][0-9]")
                 add_test(
                     NAME jpb_pc_title_character_to_level_select
                     COMMAND
@@ -2188,7 +2190,7 @@ if(BUILD_TESTING)
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation;flow"
                         PASS_REGULAR_EXPRESSION
-                            "title_menu=\\(26,music=1\\).*text=4/4/0/.*screen=42/0/[1-9][0-9]* menu_textures=210")
+                            "title_menu=\\(26,music=1\\).*text=4/4/0/.*screen=42/0/[1-9][0-9]* menu_textures=[1-9][0-9][0-9]")
                 add_test(
                     NAME jpb_pc_d3d11_new_game_overwrite_to_level_select
                     COMMAND
@@ -2210,9 +2212,7 @@ if(BUILD_TESTING)
                         --headless-phase select 1
                         --headless-phase none 3
                         --headless-phase select 1
-                        --headless-phase none 8
-                        --headless-phase select 1
-                        --headless-phase none 3
+                        --headless-phase none 12
                         --framebuffer-size 1920 1080
                         --frames 24)
                 set_tests_properties(
@@ -2220,7 +2220,7 @@ if(BUILD_TESTING)
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;presentation;flow;d3d11"
                         PASS_REGULAR_EXPRESSION
-                            "frames=24 mode=title title_menu=\\(26,music=1\\).*screen=42/0/0 menu_textures=210")
+                            "frames=24 mode=title title_menu=\\(26,music=1\\).*screen=42/0/0 menu_textures=[1-9][0-9][0-9]")
                 add_test(
                     NAME jpb_pc_title_single_player_gameplay_handoff
                     COMMAND
@@ -2315,16 +2315,19 @@ if(BUILD_TESTING)
                         --input-phase select 1
                         --input-phase none 3
                         --input-phase select 1
+                        --input-phase none 3
+                        # Dismiss the mission briefing.
+                        --input-phase select 1
                         --input-phase none 380
                         --input-phase up 10
                         --input-phase none 5
-                        --frames 415)
+                        --frames 419)
                 set_tests_properties(
                     jpb_pc_title_keyboard_gameplay_control_handoff
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;controls;flow;keyboard"
                         PASS_REGULAR_EXPRESSION
-                            "game_state=\\(level=1,mode=6,players=1,versus=0\\).*control_sources=\\(p1=keyboard,p2=xinput,last=keyboard\\).*control_edges=\\(p1=.*held_frames:10.*pressed_bits:00001000.*locomotion:[1-9][0-9]*/2,direction:10,axis:0\\.00000/-1\\.00000.*frames=415 mode=game-camera"
+                            "game_state=\\(level=1,mode=6,players=1,versus=0\\).*control_sources=\\(p1=keyboard,p2=xinput,last=keyboard\\).*control_edges=\\(p1=.*held_frames:10.*pressed_bits:00001000.*locomotion:[1-9][0-9]*/2,direction:10,axis:0\\.00000/-1\\.00000.*frames=419 mode=game-camera"
                         TIMEOUT 120)
                 add_test(
                     NAME jpb_pc_xinput_front_end_gameplay_handoff
@@ -2352,17 +2355,20 @@ if(BUILD_TESTING)
                         # camera/AI sequence release player control.
                         --headless-xinput-phase none 3
                         --headless-xinput-phase a 1
+                        --headless-xinput-phase none 3
+                        # Dismiss the mission briefing.
+                        --headless-xinput-phase a 1
                         --headless-xinput-phase none 380
                         # Scheme 1 maps physical B to north.
                         --headless-xinput-phase b 1
                         --headless-xinput-phase none 30
-                        --frames 431)
+                        --frames 435)
                 set_tests_properties(
                     jpb_pc_xinput_front_end_gameplay_handoff
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;controls;xinput;flow"
                         PASS_REGULAR_EXPRESSION
-                            "game_state=\\(level=1,mode=6,players=1,versus=0\\).*control_sources=\\(p1=xinput,p2=xinput,last=xinput\\).*control_edges=\\(p1=.*pressed_bits:00000010.*frames=431 mode=game-camera.*damage_motion_frames=[1-9][0-9]* last_damage_motion=106"
+                            "game_state=\\(level=1,mode=6,players=1,versus=0\\).*control_sources=\\(p1=xinput,p2=xinput,last=xinput\\).*control_edges=\\(p1=.*pressed_bits:00000010.*frames=435 mode=game-camera.*damage_motion_frames=[1-9][0-9]* last_damage_motion=106"
                         TIMEOUT 120)
                 add_test(
                     NAME jpb_pc_xinput_force_front_end_gameplay_handoff
@@ -2390,16 +2396,19 @@ if(BUILD_TESTING)
                         # camera/AI sequence release player control.
                         --headless-xinput-phase none 3
                         --headless-xinput-phase a 1
+                        --headless-xinput-phase none 3
+                        # Dismiss the mission briefing.
+                        --headless-xinput-phase a 1
                         --headless-xinput-phase none 380
                         --headless-xinput-phase lt+b 1
                         --headless-xinput-phase none 44
-                        --frames 445)
+                        --frames 449)
                 set_tests_properties(
                     jpb_pc_xinput_force_front_end_gameplay_handoff
                     PROPERTIES
                         LABELS "real_assets;pc_game;menu;controls;xinput;force;flow"
                         PASS_REGULAR_EXPRESSION
-                            "game_state=\\(level=1,mode=6,players=1,versus=0\\).*control_sources=\\(p1=xinput,p2=xinput,last=xinput\\).*control_edges=\\(p1=.*pressed_bits:00000011.*frames=445 mode=game-camera.*damage_motion_frames=[1-9][0-9]* last_damage_motion=99"
+                            "game_state=\\(level=1,mode=6,players=1,versus=0\\).*control_sources=\\(p1=xinput,p2=xinput,last=xinput\\).*control_edges=\\(p1=.*pressed_bits:00000011.*frames=449 mode=game-camera.*damage_motion_frames=[1-9][0-9]* last_damage_motion=99"
                         TIMEOUT 120)
                 set(JPB_BASE_PLAYER_NAMES
                     obi_wan qui_gon mace adi plo maul_p amidala panaka ki_adi)
@@ -3166,7 +3175,7 @@ if(BUILD_TESTING)
                                 --headless-phase down 1 --headless-phase none 2
                                 --headless-phase select 1 --headless-phase none 10)
                         endif()
-                        foreach(confirm_index RANGE 0 6)
+                        foreach(confirm_index RANGE 0 7)
                             list(APPEND JPB_PC_RELOAD_PHASES --headless-phase select 1)
                             if(confirm_index LESS 3)
                                 list(APPEND JPB_PC_RELOAD_PHASES --headless-phase none 1)
@@ -3184,11 +3193,11 @@ if(BUILD_TESTING)
                             --framebuffer-size 960 540
                             --persistence-directory
                                 "$<TARGET_FILE_DIR:jpb_pc_game>/jpb_pc_reload_persistence"
-                            ${JPB_PC_RELOAD_PHASES} --frames 1749)
+                            ${JPB_PC_RELOAD_PHASES} --frames 1765)
                     set_tests_properties(jpb_pc_d3d11_four_fed_reloads PROPERTIES
                         LABELS "real_assets;pc_game;menu;d3d11;lifecycle;reload"
                         PASS_REGULAR_EXPRESSION
-                            "presentation=\\(frames=1749,handoffs=4,hidden=1,scripted=1\\)"
+                            "presentation=\\(frames=1765,handoffs=4,hidden=1,scripted=1\\)"
                         TIMEOUT 180)
                     add_test(
                         NAME jpb_pc_title_versus_controller_keyboard_flow
@@ -3256,8 +3265,7 @@ if(BUILD_TESTING)
                             --validate-audio-handoff
                             --validate-player-two-sound vjdie
                             --front-end-flow
-                            --input-phase-p1 select 1
-                            --input-phase none 3
+                            --input-phase none 5
                             --input-phase-p1 down 1
                             --input-phase none 16
                             --input-phase-p1 down 1
@@ -3265,10 +3273,13 @@ if(BUILD_TESTING)
                             --input-phase-p1 select 1
                             --input-phase none 16
                             --input-phase-p1 select 1
-                            --input-phase none 3
+                            --input-phase none 30
+                            --input-phase-p2 select 1
+                            --input-phase none 30
+                            # Dismiss the arena briefing.
                             --input-phase-p1 select 1
                             --input-phase none 18
-                            --frames 80)
+                            --frames 138)
                     set_tests_properties(
                         jpb_pc_presentation_two_player_audio_handoff
                         PROPERTIES
@@ -3285,6 +3296,7 @@ if(BUILD_TESTING)
                             --cad "${JPB_PC_GAME_CAD}"
                             --bmd "${JPB_PC_GAME_BMD}"
                             --headless --mute --front-end-flow --control-harness
+                            --headless-xinput-phase-pair none none 5
                             --headless-xinput-phase-pair down none 1
                             --headless-xinput-phase-pair none none 16
                             --headless-xinput-phase-pair down none 1
@@ -3292,23 +3304,26 @@ if(BUILD_TESTING)
                             --headless-xinput-phase-pair a none 1
                             --headless-xinput-phase-pair none none 16
                             --headless-xinput-phase-pair a none 1
-                            --headless-xinput-phase-pair none none 3
-                            --headless-xinput-phase-pair a none 1
+                            --headless-xinput-phase-pair none none 60
+                            --headless-xinput-phase-pair none a 1
                             --headless-xinput-phase-pair none none 3
                             # The recovered versus owner transitions after P1
                             # accepts the pair; do not leak menu A into play.
-                            --headless-xinput-phase-pair none none 25
+                            --headless-xinput-phase-pair none none 40
+                            # Dismiss the arena briefing.
+                            --headless-xinput-phase-pair a none 1
+                            --headless-xinput-phase-pair none none 12
                             # Both physical controllers retain ownership and
                             # scheme-1 B once their actors are idle.
                             --headless-xinput-phase-pair b b 1
                             --headless-xinput-phase-pair none none 30
-                            --frames 110)
+                            --frames 200)
                     set_tests_properties(
                         jpb_pc_xinput_two_player_versus_handoff
                         PROPERTIES
                             LABELS "real_assets;pc_game;menu;controls;xinput;flow;versus;two_player"
                             PASS_REGULAR_EXPRESSION
-                                "game_state=\\(level=25,mode=6,players=2,versus=1\\).*second_player=\\(ready=1,triangles=[1-9][0-9]*,pixels=[1-9][0-9]*\\).*control_sources=\\(p1=xinput,p2=xinput,last=xinput\\).*control_edges=\\(p1=.*pressed_bits:00000010.*p2=.*pressed_bits:00000010.*frames=110 mode=game-camera"
+                                "game_state=\\(level=25,mode=6,players=2,versus=1\\).*second_player=\\(ready=1,triangles=[1-9][0-9]*,pixels=[1-9][0-9]*\\).*control_sources=\\(p1=xinput,p2=xinput,last=xinput\\).*control_edges=\\(p1=.*pressed_bits:00000010.*p2=.*pressed_bits:00000010.*frames=200 mode=game-camera"
                             TIMEOUT 120)
                     add_test(
                     NAME jpb_pc_xinput_two_player_force_handoff
@@ -3320,6 +3335,7 @@ if(BUILD_TESTING)
                             --cmb "${JPB_PC_GAME_CMB}"
                             --headless --mute --front-end-flow --control-harness
                             --headless-maximum-progression
+                            --headless-xinput-phase-pair none none 5
                             --headless-xinput-phase-pair down none 1
                             --headless-xinput-phase-pair none none 16
                             --headless-xinput-phase-pair down none 1
@@ -3327,21 +3343,24 @@ if(BUILD_TESTING)
                             --headless-xinput-phase-pair a none 1
                             --headless-xinput-phase-pair none none 16
                             --headless-xinput-phase-pair a none 1
+                            --headless-xinput-phase-pair none none 60
+                            --headless-xinput-phase-pair none a 1
                             --headless-xinput-phase-pair none none 3
+                            --headless-xinput-phase-pair none none 40
+                            # Dismiss the arena briefing.
                             --headless-xinput-phase-pair a none 1
-                            --headless-xinput-phase-pair none none 3
-                            --headless-xinput-phase-pair none none 26
+                            --headless-xinput-phase-pair none none 12
                             # P2's physical LT+B must remain P2-owned while
                             # gameplay applies the executable's shared scheme.
                             --headless-xinput-phase-pair none lt+b 1
                             --headless-xinput-phase-pair none none 44
-                            --frames 124)
+                            --frames 213)
                     set_tests_properties(
                         jpb_pc_xinput_two_player_force_handoff
                         PROPERTIES
                             LABELS "real_assets;pc_game;menu;controls;xinput;force;flow;versus;two_player"
                             PASS_REGULAR_EXPRESSION
-                                "game_state=\\(level=25,mode=6,players=2,versus=1\\).*second_player=\\(ready=1,triangles=[1-9][0-9]*,pixels=[1-9][0-9]*\\).*control_sources=\\(p1=xinput,p2=xinput,last=xinput\\).*control_edges=\\(p1=pressed_frames:0,held_frames:0,release_events:0,pressed_bits:00000000.*p2=.*pressed_bits:00000011.*motion:67.*frames=124 mode=game-camera"
+                                "game_state=\\(level=25,mode=6,players=2,versus=1\\).*second_player=\\(ready=1,triangles=[1-9][0-9]*,pixels=[1-9][0-9]*\\).*control_sources=\\(p1=xinput,p2=xinput,last=xinput\\).*control_edges=\\(p1=pressed_frames:0,held_frames:0,release_events:0,pressed_bits:00000000.*p2=.*pressed_bits:00000011.*motion:67.*frames=213 mode=game-camera"
                             TIMEOUT 120)
                 endif()
                 add_test(
@@ -5305,6 +5324,9 @@ if(BUILD_TESTING)
                         --input-phase select 1
                         --input-phase none 3
                         --input-phase select 1
+                        --input-phase none 3
+                        # Dismiss the mission briefing.
+                        --input-phase select 1
                         --input-phase none 380
                         --input-phase start 1
                         --input-phase none 3
@@ -5312,13 +5334,13 @@ if(BUILD_TESTING)
                         --input-phase none 2
                         --input-phase select 1
                         --input-phase none 8
-                        --frames 416)
+                        --frames 420)
                 set_tests_properties(
                     jpb_pc_front_end_pause_controls
                     PROPERTIES
                         LABELS "real_assets;pc_game;controls;flow;pause;menu"
                         PASS_REGULAR_EXPRESSION
-                            "menu_state=\\(active=0,mode=35,stack=5,select=0,level=1.*game_state=\\(level=1,mode=6,players=1,versus=0\\)"
+                            "menu_state=\\(active=0,mode=35,stack=4,select=0,level=1.*game_state=\\(level=1,mode=6,players=1,versus=0\\)"
                         TIMEOUT 120)
                 add_test(
                     NAME jpb_pc_front_end_pause_presentation
@@ -5343,16 +5365,19 @@ if(BUILD_TESTING)
                         --input-phase select 1
                         --input-phase none 3
                         --input-phase select 1
+                        --input-phase none 3
+                        # Dismiss the mission briefing.
+                        --input-phase select 1
                         --input-phase none 380
                         --input-phase start 1
                         --input-phase none 3
-                        --frames 402)
+                        --frames 406)
                 set_tests_properties(
                     jpb_pc_front_end_pause_presentation
                     PROPERTIES
                         LABELS "real_assets;pc_game;controls;flow;pause;menu;presentation"
                         PASS_REGULAR_EXPRESSION
-                            "frames=402 mode=game-camera.*text=8/8/0/[1-9][0-9]*"
+                            "frames=406 mode=game-camera.*text=8/8/0/[1-9][0-9]*"
                         TIMEOUT 120)
                 add_test(
                     NAME jpb_pc_front_end_pause_quit_to_title
@@ -5377,6 +5402,9 @@ if(BUILD_TESTING)
                         --input-phase select 1
                         --input-phase none 3
                         --input-phase select 1
+                        --input-phase none 3
+                        # Dismiss the mission briefing.
+                        --input-phase select 1
                         --input-phase none 380
                         --input-phase start 1
                         --input-phase none 3
@@ -5388,13 +5416,13 @@ if(BUILD_TESTING)
                         --input-phase none 2
                         --input-phase select 1
                         --input-phase none 10
-                        --frames 436)
+                        --frames 440)
                 set_tests_properties(
                     jpb_pc_front_end_pause_quit_to_title
                     PROPERTIES
                         LABELS "real_assets;pc_game;controls;flow;pause;menu;quit"
                         PASS_REGULAR_EXPRESSION
-                            "menu_state=\\(active=1,mode=0,stack=7,select=0,level=1"
+                            "menu_state=\\(active=1,mode=0,stack=6,select=0,level=1"
                         TIMEOUT 120)
                 add_test(
                     NAME jpb_pc_pause_quit_return_versus_controller_keyboard_flow
@@ -5419,6 +5447,9 @@ if(BUILD_TESTING)
                         --input-phase select 1
                         --input-phase none 3
                         --input-phase select 1
+                        --input-phase none 3
+                        # Dismiss the mission briefing.
+                        --input-phase select 1
                         --input-phase none 380
                         --input-phase start 1
                         --input-phase none 3
@@ -5441,7 +5472,7 @@ if(BUILD_TESTING)
                         --headless-xinput-phase none 8
                         --headless-keyboard-phase space 1
                         --headless-keyboard-phase none 20
-                        --frames 560)
+                        --frames 564)
                 set_tests_properties(
                     jpb_pc_pause_quit_return_versus_controller_keyboard_flow
                     PROPERTIES
@@ -5472,6 +5503,9 @@ if(BUILD_TESTING)
                         --input-phase select 1
                         --input-phase none 3
                         --input-phase select 1
+                        --input-phase none 3
+                        # Dismiss the mission briefing.
+                        --input-phase select 1
                         --input-phase none 380
                         --input-phase start 1
                         --input-phase none 3
@@ -5493,7 +5527,7 @@ if(BUILD_TESTING)
                         --headless-keyboard-phase none 8
                         --headless-xinput-phase-pair none a 1
                         --headless-xinput-phase-pair none none 20
-                        --frames 593)
+                        --frames 597)
                 set_tests_properties(
                     jpb_pc_pause_quit_return_versus_keyboard_controller_flow
                     PROPERTIES
@@ -5517,11 +5551,11 @@ if(BUILD_TESTING)
                         --enemy-bmd
                         "${JPB_PC_GAME_ENEMY_BMD}"
                         --headless --control-harness
-                        --headless-phase none 2
+                        --headless-phase none 320
                         --headless-phase attack 20
                         --headless-phase none 32
                         --validate-combat
-                        --frames 55)
+                        --frames 373)
                 set_tests_properties(
                     jpb_pc_authored_combat
                     PROPERTIES

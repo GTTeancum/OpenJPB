@@ -466,7 +466,7 @@ int force_FlameCallBack(
         (modelObject *)scene->pModel;
     int frame = animutl_gGetCurrentFrameIndex(
         &player->playerRoot);
-    int alternate_motion = player->currentMotion != 0x16;
+    int alternate_motion = player->playerID != 0x16;
     int projectile_type = alternate_motion ? 0x0a : 0x13;
     int muzzle_node;
     int aim_node;
@@ -505,7 +505,7 @@ int force_FlameCallBack(
         proj->pj_Flags =
             (int32_t)(original_flags | UINT32_C(0x1810));
     }
-    if (player->currentMotion == 0x16) {
+    if (player->playerID == 0x16) {
         proj->color = (int32_t)UINT32_C(0x7f004000);
         proj->pj_Flags |= (int32_t)UINT32_C(0x2000);
         proj->launchID = (char)(
@@ -877,7 +877,7 @@ int force_PushCallBack(
     int force = game_gGetForce(player->playernum);
     int index = animutl_gGetCurrentFrameIndex(
         &player->playerRoot);
-    int type = player->currentMotion == 0 ? 5 : 0x10;
+    int type = player->playerID == 0 ? 5 : 0x10;
 
     (void)cpad;
     (void)force;
@@ -1624,7 +1624,7 @@ int force_TossCallBack(
     (void)game_gGetForce(player->playernum);
     index = animutl_gGetCurrentFrameIndex(
         &player->playerRoot);
-    if (game_gGetEnergy(player->playernum) < 1) {
+    if (game_gGetItemCount(player->playernum) < 1) {
         int bank = player->playernum + 1;
 
         if (bank > 3) {
@@ -1890,8 +1890,8 @@ int force_ZapCallBack(
             &strt, &fvp, &hitp, NULL);
         if (distance >= 0 &&
             distance <=
-                (int)physics->height *
-                    (int)physics->height * 2) {
+                (int)physics->radius *
+                    (int)physics->radius * 2) {
             sceneObject *target_scene =
                 (sceneObject *)physics
                     ->physicsRoot.pParent;

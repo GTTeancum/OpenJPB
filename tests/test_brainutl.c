@@ -353,7 +353,7 @@ static int test_long_fall_side_effects(void)
     player.pEnemy = &enemy;
     player.playerID = 0;
     player.playernum = 0;
-    physics.airTime = 0x16800;
+    physics.realAirTime = 0x16800;
     GameStruct.aCharacterData[0].Energy = 500;
     GameStruct.aCharacterData[0].MaxEnergy = 500;
     LevelSelect = 1;

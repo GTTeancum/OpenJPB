@@ -451,7 +451,7 @@ int coll_CheckProjectileCollision(Projectile *proj)
 
         target->target = owner;
         if ((type->flag & UINT16_C(4)) == 0 &&
-            damageTracking[target->playerRoot.objectID].total < 1.0f &&
+            damageTracking[target->playerRoot.objectID].total < 112.0f &&
             (target->playerID < 6 ||
              target->playerID == 8 ||
              (target->playernum < 2 &&
@@ -506,7 +506,7 @@ int coll_CheckProjectileCollision(Projectile *proj)
                 } else {
                     sceneObject *target_scene =
                         (sceneObject *)(void *)
-                            target->playerRoot.pParent;
+                            target->target->playerRoot.pParent;
                     VECTOR *targetpoint = coll_GetNodeCenter(
                         target->target->playernum, 0);
                     int dist;
@@ -562,8 +562,10 @@ int coll_CheckProjectileCollision(Projectile *proj)
         if ((nodeptr->flags & UINT32_C(0x20000)) == 0) {
             nodeptr->flags |= UINT32_C(0x20000);
         }
-        target->hitMotion =
-            (Motion *)(void *)proj->pj_User;
+        memcpy(
+            &target->hitVelocity,
+            &proj->pj_Dir,
+            sizeof(target->hitVelocity));
         return 1;
     }
     return 0;
@@ -744,7 +746,7 @@ void coll_SetNodeTranslation(
 /* 0x26470, 33 bytes, global, 5 named locals */
 void coll_SetNodeZBufferOffset(int player, int node_id, int offset)
 {
-    collision_node(player, (unsigned)node_id)->ZBufferOffset =
+    collision_node(player, (unsigned)node_id)->zPushMod =
         collision_low_i16(offset);
 }
 
@@ -782,7 +784,7 @@ int coll_gCheckHotNodes(
 
                 if ((hot_node->flags &
                      JPB_COLLISION_FLAG_HOT) != 0 ||
-                    (attacker->pFlags & 0x00000040u) != 0) {
+                    (attacker->forceFlags & 0x00000040u) != 0) {
                     attacker->pFlags |= 0x00010000u;
                     if (coll_CheckNodeCollision(
                             attacker,

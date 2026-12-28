@@ -51,6 +51,7 @@ static int32_t tankFireElapsed;
 static int32_t tankWeirdFireElapsed;
 static int32_t tankZeroBSSCheck;
 static int32_t tankWhich;
+static int32_t tankWhichZeroBSSCheck;
 
 static int32_t vehicle_signed_angle(int32_t value)
 {
@@ -117,6 +118,7 @@ static void vehicle_tank_aim_gun(
     int anglediff;
 
     if (node == NULL || base == NULL || muzzle == NULL || target == NULL ||
+        target->playerID == 0 ||
         target->playerRoot.pParent == NULL) {
         vehicle_tank_recentre_gun(node);
         return;
@@ -139,21 +141,6 @@ static void vehicle_tank_aim_gun(
     node->v3RotationAbs.vy = (int16_t)(
         (uint16_t)node->v3RotationAbs.vy +
         (uint16_t)vehicle_clamp(anglediff, -8, 8));
-}
-
-static void vehicle_tank_fire(
-    int projectileType,
-    playerObject *owner,
-    VECTOR *from,
-    VECTOR *to,
-    _svector *velocity)
-{
-    Projectile *proj = bullet_AllocProjectile(projectileType);
-
-    if (proj != NULL && from != NULL && to != NULL) {
-        proj->pj_Flags |= UINT32_C(0x10);
-        bullet_ShootProjectile(proj, owner, from, to, velocity);
-    }
 }
 
 /* 0x1047B0, 243 bytes, global, 4 named locals
@@ -430,15 +417,10 @@ int ai_Stap(int32_t *cpad, playerObject *player)
         p->angle.vy += a < -0x20
             ? 0x10
             : a > 0x20 ? -0x10 : 0xc00 - p->angle.vy;
-        stapAngle[index].vz = (int16_t)vehicle_clamp(
-            stapAngle[index].vz, -0x10, 0x10);
-        if (stapAngle[index].vz > 0) {
-            stapAngle[index].vz = (int16_t)vehicle_clamp(
-                stapAngle[index].vz - 0x10, 0, 0x10);
-        } else if (stapAngle[index].vz < 0) {
-            stapAngle[index].vz = (int16_t)vehicle_clamp(
-                stapAngle[index].vz + 0x10, -0x10, 0);
-        }
+        stapAngle[index].vz = (int16_t)(
+            stapAngle[index].vz > 0x10
+                ? 0x10
+                : stapAngle[index].vz < -0x10 ? -0x10 : 0);
     }
 
     if ((pad & UINT32_C(0x1000)) != 0) {
@@ -513,8 +495,8 @@ int ai_Tank(int32_t *cpad, playerObject *player)
     wsl_ENEMY *pEnemy = player->pEnemy;
     physicsObject *p = (physicsObject *)(
         (sceneObject *)player->playerRoot.pParent)->pPhysics;
-    uint32_t activeFlags = pEnemy != NULL && pEnemy->pPlace != NULL
-        ? pEnemy->pPlace->aiDf.activeFlags & UINT32_C(0x0c000000)
+    uint32_t riders = pEnemy != NULL
+        ? pEnemy->enemyFlags & UINT32_C(0x0c000000)
         : 0;
     playerObject *primary;
     playerObject *secondary;
@@ -525,6 +507,7 @@ int ai_Tank(int32_t *cpad, playerObject *player)
     Mnode *pNodeTurret = coll_GetNode(player->playernum, 9);
     int numplayers;
     int angle = physics_gGetFacing(&player->playerRoot);
+    int bodyTurn = 0;
     int i;
 
     (void)cpad;
@@ -540,7 +523,8 @@ int ai_Tank(int32_t *cpad, playerObject *player)
         tankFireElapsed = 0;
         tankWeirdFireElapsed = 0;
     }
-    p->trajectory = 0x7ffe;
+
+    p->mass = 0x7ffe;
     if (tanknoise == 0) {
         (void)sound_Play(&p->vpos, 3, "tankstrt", 0);
         tanknoise = sound_Play(&p->vpos, 3, "tanksty1", 0);
@@ -549,18 +533,51 @@ int ai_Tank(int32_t *cpad, playerObject *player)
             tanknoise,
             (uint32_t)(vehicle_emitted_abs(tankSpeed) * 4 + 0x1000));
     }
-    playertankindex = player->playernum + 1;
+
+    playertankindex = player->playerRoot.objectID + 1;
     tankElapsed += gGlobalFrameRate;
-    if (activeFlags == 0) {
+    if (riders == 0) {
         playertankindex = 0;
         return 1;
     }
 
     primary = tankdrivers[0];
-    secondary = activeFlags == UINT32_C(0x0c000000)
+    secondary = riders == UINT32_C(0x0c000000)
         ? tankdrivers[1]
         : tankdrivers[0];
-    numplayers = activeFlags == UINT32_C(0x0c000000) ? 2 : 1;
+    numplayers = riders == UINT32_C(0x0c000000) ? 2 : 1;
+    /* Both pads are sampled before a rider can climb out this frame. */
+    contpad0 = primary != NULL ? primary->playerPad.cpad[1] : 0;
+    contpad1 = secondary != NULL ? secondary->playerPad.cpad[1] : 0;
+
+    if (tankElapsed > 0x1fff) {
+        Mnode *gun;
+        VECTOR *muzzle;
+
+        if (tankWhichZeroBSSCheck != zerobss_levelReset) {
+            tankWhichZeroBSSCheck = zerobss_levelReset;
+            tankWhich = 0;
+            zerobss_levelReset = 0;
+        }
+        /* Retail pairs each muzzle with the opposite gun's rotation. */
+        gun = tankWhich == 0 ? pNodeLeft : pNodeRight;
+        muzzle = coll_GetNodeCenter(
+            player->playernum, tankWhich == 0 ? 19 : 20);
+        if (muzzle != NULL && gun != NULL) {
+            VECTOR gunAngle = {
+                gun->v3RotationAbs.vx,
+                gun->v3RotationAbs.vy,
+                gun->v3RotationAbs.vz,
+                0
+            };
+
+            tankTarget[tankWhich == 0 ? 0 : 1] = FindBestMachineGunTarget(
+                muzzle, &gunAngle, player, 12, 0x100, 0x200, 0);
+        }
+        tankWhich = 1 - tankWhich;
+        tankElapsed = 0;
+    }
+
     for (i = 0; i < numplayers; ++i) {
         playerObject *driver = tankdrivers[i];
 
@@ -575,43 +592,50 @@ int ai_Tank(int32_t *cpad, playerObject *player)
             continue;
         }
         if (jumpheld[i] == 0) {
+            int id = driver->playerRoot.objectID;
             sceneObject *driverScene =
                 (sceneObject *)driver->playerRoot.pParent;
             physicsObject *driverPhysics =
                 (physicsObject *)driverScene->pPhysics;
             modelObject *driverModel =
                 (modelObject *)driverScene->pModel;
-            VECTOR *hatch = coll_GetNodeCenter(player->playernum, 5);
-            int x = rsin(driverPhysics->angle.vy) >> 5;
-            int z = rcos(driverPhysics->angle.vy) >> 5;
+            VECTOR *hatch;
+            int x;
+            int z;
 
-            if (pEnemy != NULL && pEnemy->pPlace != NULL) {
-                pEnemy->pPlace->aiDf.activeFlags &=
-                    ~(UINT32_C(1) << (driver->playernum + 0x1a));
+            pEnemy->enemyFlags &=
+                ~(UINT32_C(1) << ((id + 0x1a) & 31));
+            if (id >= 0 && id < 2) {
+                timesincetank[id] = 0x1e000;
             }
-            timesincetank[driver->playernum] = 0x1e000;
             driver->pFlags &= ~UINT32_C(0x80);
             if (driverModel != NULL) {
                 driverModel->flags &= ~UINT32_C(0x10);
             }
-            driverPhysics->flags &= UINT32_C(0x40);
+            driverPhysics->flags &= UINT32_C(0xffffff40);
             driver->playerPad.cpad[0] = 0;
+            driver->playerPad.cpad[1] = 0;
+            x = rsin(driverPhysics->angle.vy) >> 5;
+            z = rcos(driverPhysics->angle.vy) >> 5;
+            hatch = coll_GetNodeCenter(player->playernum, 5);
             if (hatch != NULL) {
                 physics_gSetPosition(
                     &driverPhysics->physicsRoot,
-                    hatch->vx + driver->playernum * 100 + x,
+                    hatch->vx + id * 100 + x,
                     hatch->vy + 0x80,
-                    hatch->vz + driver->playernum * 100 + z);
+                    hatch->vz + id * 100 + z);
             }
             tankdrivers[i] = NULL;
             jumpheld[i] = 1;
-            player->pFlags &= ~UINT32_C(0x40);
+            player->forceFlags &= ~UINT32_C(0x40);
             if (player->paMotions != NULL) {
                 ((uint8_t *)player->paMotions)[0x7c] = 0;
             }
         }
     }
+
     if (tankdrivers[1] == NULL) {
+        primary = tankdrivers[0];
         secondary = tankdrivers[0];
         if (tankdrivers[0] == NULL) {
             tankElapsed = 0;
@@ -634,24 +658,32 @@ int ai_Tank(int32_t *cpad, playerObject *player)
         tankdrivers[1] = NULL;
     }
 
-    contpad0 = primary->playerPad.cpad[1];
-    contpad1 = secondary->playerPad.cpad[1];
     if ((contpad1 & UINT32_C(0x10)) != 0 && p->userdata[0] == 0) {
-        VECTOR *pos0 = coll_GetNodeCenter(player->playernum, 12);
-        VECTOR *pos1 = coll_GetNodeCenter(player->playernum, 18);
+        VECTOR *pos0;
+        VECTOR *pos1;
 
         p->userdata[0] = 0x800;
         camera_SetShake(4);
+        pos0 = coll_GetNodeCenter(player->playernum, 12);
+        pos1 = coll_GetNodeCenter(player->playernum, 18);
         if (pos0 != NULL && pos1 != NULL) {
-            VECTOR aim = {
+            VECTOR from = {
                 pos0->vx + flexmul(pos1->vx - pos0->vx, 0x898),
                 pos0->vy + flexmul(pos1->vy - pos0->vy, 0x898),
                 pos0->vz + flexmul(pos1->vz - pos0->vz, 0x898),
                 0
             };
-            vehicle_tank_fire(2, secondary, &aim, pos1, &p->svmov);
-            if (primary != secondary) {
-                vehicle_tank_fire(2, primary, &aim, pos1, &p->svmov);
+            VECTOR to = *pos1;
+            Projectile *shell = bullet_AllocProjectile(2);
+
+            if (shell != NULL) {
+                /* One shell is launched twice, ending up owned by the
+                 * primary driver. */
+                shell->pj_Flags |= UINT32_C(0x10);
+                bullet_ShootProjectile(
+                    shell, secondary, &from, &to, &p->svmov);
+                bullet_ShootProjectile(
+                    shell, primary, &from, &to, &p->svmov);
             }
         }
     }
@@ -663,39 +695,31 @@ int ai_Tank(int32_t *cpad, playerObject *player)
 
             tankFireElapsed = 0xc000;
             for (side = 0; side < 2; ++side) {
-                int baseNode = side == 0 ? 8 : 7;
-                int muzzleNode = side == 0 ? 19 : 20;
                 VECTOR *base = coll_GetNodeCenter(
-                    player->playernum, baseNode);
+                    player->playernum, side == 0 ? 8 : 7);
                 VECTOR *muzzle = coll_GetNodeCenter(
-                    player->playernum, muzzleNode);
+                    player->playernum, side == 0 ? 19 : 20);
+                Projectile *shot = bullet_AllocProjectile(3);
 
-                if (base != NULL && muzzle != NULL) {
-                    VECTOR tpos = {
-                        muzzle->vx * 2 - base->vx + (rand() & 7) - 4,
-                        muzzle->vy * 2 - base->vy + (rand() & 7) - 4,
-                        muzzle->vz * 2 - base->vz + (rand() & 7) - 4,
+                if (shot != NULL && base != NULL && muzzle != NULL) {
+                    VECTOR to = {
+                        muzzle->vx * 2 - base->vx,
+                        muzzle->vy * 2 - base->vy,
+                        muzzle->vz * 2 - base->vz,
                         0
                     };
-                    vehicle_tank_fire(
-                        3, player, muzzle, &tpos, &p->svmov);
+
+                    to.vx += (rand() & 7) - 4;
+                    to.vy += (rand() & 7) - 4;
+                    to.vz += (rand() & 7) - 4;
+                    shot->pj_Flags |= UINT32_C(0x10);
+                    bullet_ShootProjectile(
+                        shot, primary, muzzle, &to, &p->svmov);
                 }
             }
         }
     }
 
-    if (tankElapsed > 0x1fff) {
-        int side = tankWhich;
-        int muzzleNode = side == 0 ? 19 : 20;
-        VECTOR *muzzle = coll_GetNodeCenter(player->playernum, muzzleNode);
-
-        if (muzzle != NULL) {
-            tankTarget[side] = FindBestMachineGunTarget(
-                muzzle, &p->angle, player, 12, 0x200, 0x100, 0);
-        }
-        tankWhich = 1 - tankWhich;
-        tankElapsed = 0;
-    }
     vehicle_tank_aim_gun(
         pNodeRight,
         coll_GetNodeCenter(player->playernum, 8),
@@ -723,17 +747,19 @@ int ai_Tank(int32_t *cpad, playerObject *player)
             tankWeirdFireElapsed = 0x4000;
             for (side = 0; side < 2; ++side) {
                 int node = (side == 0 ? 21 : 24) + rand() % 3;
-                VECTOR *pos0 = coll_GetNodeCenter(player->playernum, node);
+                VECTOR *from = coll_GetNodeCenter(player->playernum, node);
+                Projectile *shot = bullet_AllocProjectile(4);
 
-                if (pos0 != NULL) {
-                    VECTOR knob = {
-                        pos0->vx + rsin(angle),
-                        pos0->vy,
-                        pos0->vz + rcos(angle),
+                if (shot != NULL && from != NULL) {
+                    VECTOR to = {
+                        from->vx + rsin(angle),
+                        from->vy,
+                        from->vz + rcos(angle),
                         0
                     };
-                    vehicle_tank_fire(
-                        4, secondary, pos0, &knob, &p->svmov);
+
+                    bullet_ShootProjectile(
+                        shot, secondary, from, &to, &p->svmov);
                 }
             }
         }
@@ -782,21 +808,20 @@ int ai_Tank(int32_t *cpad, playerObject *player)
             (void)animctrl_MotionLock(
                 &player->playerRoot, &player->paMotions[1]);
         }
-        machinegunfacing = vehicle_signed_angle(pNodeLeft != NULL
-            ? (int)pNodeLeft->v3RotationAbs.vy - angle
-            : -angle);
+        bodyTurn = p->angle.vy - angle;
         p->angle.vy = angle;
     }
 
     if (tankSpeed < 9) {
-        player->pFlags &= ~UINT32_C(0x40);
+        player->forceFlags &= ~UINT32_C(0x40);
         if (player->paMotions != NULL) {
             ((uint8_t *)player->paMotions)[0x7c] = 0;
         }
     } else {
-        player->pFlags |= UINT32_C(0x40);
+        player->forceFlags |= UINT32_C(0x40);
         if (player->paMotions != NULL) {
             uint8_t *motionBytes = (uint8_t *)player->paMotions;
+
             motionBytes[0x7c] = (uint8_t)(tankSpeed / 4);
             motionBytes[0x92] = 1;
             motionBytes[0x7d] = 8;
@@ -804,22 +829,32 @@ int ai_Tank(int32_t *cpad, playerObject *player)
         }
     }
 
-    if ((contpad1 & UINT32_C(0x0c)) == 0 ||
-        (contpad1 & UINT32_C(0x0c)) == UINT32_C(0x0c)) {
+    if ((contpad1 & UINT32_C(0x0c)) == 0) {
         if (turretnoise != 0) {
             sound_StopSound(turretnoise);
             turretnoise = 0;
         }
     } else {
-        int turretStep = (contpad1 & UINT32_C(8)) != 0 ? -0x20 : 0x20;
+        int turretStep = 0;
 
-        if (turretnoise == 0) {
+        if ((contpad1 & UINT32_C(0x0c)) == UINT32_C(0x0c)) {
+            /* Both buttons hold the turret still while the body turns. */
+            turretStep = bodyTurn;
+            if (turretnoise != 0) {
+                sound_StopSound(turretnoise);
+                turretnoise = 0;
+            }
+        } else if (turretnoise == 0) {
             turretnoise = sound_Play(&p->vpos, 3, "td_rotat", 0);
+        } else {
+            turretStep = flexmul12(
+                (contpad1 & UINT32_C(8)) != 0 ? -0x20 : 0x20,
+                gGlobalFrameRate);
         }
         if (pNodeTurret != NULL) {
             pNodeTurret->v3RotationAbs.vy = (int16_t)(
                 ((uint16_t)pNodeTurret->v3RotationAbs.vy +
-                 (uint16_t)flexmul12(turretStep, gGlobalFrameRate)) &
+                 (uint16_t)turretStep) &
                 UINT16_C(0x0fff));
         }
     }
@@ -840,13 +875,11 @@ int ai_Tank(int32_t *cpad, playerObject *player)
     if (pNodeTurret != NULL) {
         pNodeTurret->flags |= UINT32_C(0x20000000);
     }
-    if ((activeFlags & UINT32_C(0x04000000)) != 0 &&
-        tankdrivers[0] != NULL) {
-        tankdrivers[0]->pFlags |= UINT32_C(0x80);
+    if ((pEnemy->enemyFlags & UINT32_C(0x04000000)) != 0) {
+        gaPlayerData[0].pFlags |= UINT32_C(0x80);
     }
-    if ((activeFlags & UINT32_C(0x08000000)) != 0 &&
-        tankdrivers[1] != NULL) {
-        tankdrivers[1]->pFlags |= UINT32_C(0x80);
+    if ((pEnemy->enemyFlags & UINT32_C(0x08000000)) != 0) {
+        gaPlayerData[1].pFlags |= UINT32_C(0x80);
     }
     return -1;
 }

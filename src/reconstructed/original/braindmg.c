@@ -32,6 +32,7 @@
 #include "jpb/extracharacters.h"
 #include "jpb/game.h"
 #include "jpb/input.h"
+#include "jpb/jedi.h"
 #include "jpb/jonny.h"
 #include "jpb/physics.h"
 #include "jpb/scene.h"
@@ -227,7 +228,7 @@ int braindmg_Blocking(
         ((player->target->playerID == 2 &&
           player->target->currentMotion == 43 &&
           player->fStun > 90) ||
-         ((player->target->pFlags &
+         ((player->target->forceFlags &
            UINT32_C(0x40)) != 0))) {
         player->fStun = 0;
         forceit = 1;
@@ -406,7 +407,7 @@ int braindmg_DamageControl(void *player_data)
     }
     if (player->hitNumber != 0 &&
         (mpMotion->Damage != 0 ||
-         (attacker->pFlags & UINT32_C(0x40)) != 0)) {
+         (attacker->forceFlags & UINT32_C(0x40)) != 0)) {
         if ((player->pFlags & UINT32_C(0x44000600)) ==
                 0 &&
             energy != 255) {
@@ -432,39 +433,36 @@ int braindmg_DamageControl(void *player_data)
                     UINT32_C(0xfcdfffff);
             }
             mDamageTotal = mpMotion->Damage;
-            if ((attacker->pFlags &
+            if (mProjectileAttack == 0 &&
+                (attacker->forceFlags &
                  UINT32_C(0x40)) != 0) {
-                if (mProjectileAttack == 0) {
-                    if (attacker->playerID == 2 ||
-                        attacker->playerID == 3) {
-                        mDamageTotal = 0;
-                        if (attacker->playerID == 2) {
-                            (void)game_gModEnergy(
-                                attacker->playernum, 2);
-                        }
-                    } else if (attacker->playerID < 6) {
-                        mDamageTotal = 2;
+                if (attacker->playerID == 2 ||
+                    attacker->playerID == 3) {
+                    mDamageTotal = 0;
+                    if (attacker->playerID == 2) {
+                        (void)game_gModEnergy(
+                            attacker->playernum, 2);
                     }
-                } else if (
-                    (projType->flag &
-                     UINT16_C(0x40)) == 0 &&
-                    player->playerRoot.objectID > 1) {
+                } else if (attacker->playerID < 6) {
+                    mDamageTotal = 2;
+                }
+            }
+            /* 0x1EB52 sends an attacker without the force flag straight to
+             * 0x1EC95, so the rules below apply to every hit. */
+            if (mProjectileAttack != 0 &&
+                (projType->flag & UINT16_C(0x40)) == 0) {
+                if (player->playerRoot.objectID > 1) {
                     mDamageTotal = (uint8_t)(
                         mDamageTotal +
                         (mDamageTotal >> 1));
                 }
-
-                if (mProjectileAttack == 0 ||
-                    (projType->flag &
-                     UINT16_C(0x40)) != 0) {
-                    if (player->playerRoot.objectID > 1 &&
-                        attacker->playerRoot.objectID > 1 &&
-                        attacker->playerID != 35 &&
-                        player->playerID != 35 &&
-                        GameStruct.CurrentLevel != 13) {
-                        mDamageTotal = 0;
-                    }
-                }
+            } else if (
+                player->playerRoot.objectID > 1 &&
+                attacker->playerRoot.objectID > 1 &&
+                attacker->playerID != 35 &&
+                player->playerID != 35 &&
+                GameStruct.CurrentLevel != 13) {
+                mDamageTotal = 0;
             }
 
             mCurrentSFXP = mpMotion->fx1;
@@ -504,30 +502,20 @@ int braindmg_DamageControl(void *player_data)
                 }
                 player->fLife -= damage;
             } else {
-                int power_type =
-                    game_gGetPowerType(
-                        attacker->playernum);
-
-                if (power_type == 9 ||
-                    power_type == 10) {
-                    if (mProjectileAttack == 0 &&
-                        gGlobalTimer <
-                            (uint32_t)game_gGetPowerLevel(
-                                attacker->playernum)) {
-                        mDamageTotal <<= 1;
-                    }
+                /* 0x1ED81 doubles a melee hit for power types 9 and 10, but
+                 * 0x1EDBC reloads the motion damage straight afterwards, so
+                 * the doubling never reaches the target. */
+                if (mProjectileAttack != 0) {
                     damage =
                         (int)player->hitNumber *
                         (int)mDamageTotal;
                 } else {
-                    if (mProjectileAttack == 0) {
-                        mDamageTotal = mpMotion->Damage;
-                        if (attacker->playerID == 3 &&
-                            (attacker->pFlags &
-                             UINT32_C(0x52)) ==
-                                UINT32_C(0x52)) {
-                            mDamageTotal = 5;
-                        }
+                    mDamageTotal = mpMotion->Damage;
+                    if (attacker->playerID == 3 &&
+                        (attacker->forceFlags &
+                         UINT32_C(0x52)) ==
+                            UINT32_C(0x52)) {
+                        mDamageTotal = 5;
                     }
                     damage =
                         (int)(int8_t)GameStruct.JediDamage *
@@ -587,7 +575,7 @@ int braindmg_DamageControl(void *player_data)
                 gGlobalTimer +
                 (uint32_t)mpMotion->Delay *
                     UINT32_C(0x200);
-            if ((attacker->pFlags & UINT32_C(0x40)) != 0 &&
+            if ((attacker->forceFlags & UINT32_C(0x40)) != 0 &&
                 attacker->playerID == 3) {
                 player->hitDelay =
                     gGlobalTimer + UINT32_C(0x1400);
@@ -767,7 +755,6 @@ int braindmg_DamageControl(void *player_data)
                             player->hitDelay =
                                 gGlobalTimer +
                                 UINT32_C(0x0c00);
-                            player->hitMask = 0;
                             player->groundDelay =
                                 gGlobalTimer +
                                 UINT32_C(0x1e00);
@@ -1025,7 +1012,7 @@ int braindmg_DeathReaction(
     }
     if (player->pEnemy != NULL &&
         player->pEnemy->pPlace != NULL &&
-        player->pEnemy->pPlace->status == 2) {
+        player->pEnemy->pPlace->aiDf.ownerType == 2) {
         ++gDeathCount;
         if (player->pEnemy->aiNum == 30) {
             ++gPilotDeathCount;

@@ -24,7 +24,7 @@
  *                0xE1830..0xE18A0. The ground query, target-position
  *                transform, physics component creator, range-cache
  *                initializer, map callback, polygon accessor, and nearest
- *                daDelay target selector are checked at their complete
+ *                ownerType target selector are checked at their complete
  *                0xE0A20..0xE1735 instruction ranges.
  *
  * PDB module: 0060
@@ -880,6 +880,7 @@ static void CalcMovement(physicsObject *physics)
     FVECTOR rotated;
     float scale;
     int player_valid;
+    int player_moves;
 
     scene = (sceneObject *)physics->physicsRoot.pParent;
     player = (playerObject *)scene->pPlayer;
@@ -935,13 +936,13 @@ static void CalcMovement(physicsObject *physics)
                 }
             }
         }
-        player_valid =
+        player_moves =
             ((player->playerRoot.objectID != -1 &&
               obj_gCheckObjectFlag(
                   &player->playerRoot, 0, 0x00000020u) == 0 &&
               (player->pFlags & 0x00040200u) == 0) ||
              (uint16_t)(player->playerID - 0x35) < 4u);
-        if (player_valid) {
+        if (player_moves) {
             physics->currentmov = physics->constmov;
         } else {
             memset(&physics->currentmov, 0, sizeof(physics->currentmov));
@@ -2334,8 +2335,8 @@ static int CheckCubeBlocking(
         if (p0->physicsRoot.objectID < 2 &&
             (player->pFlags & UINT32_C(1)) != 0 &&
             p0->anycollidetime > UINT32_C(0x5a000) &&
-            p0->falltimer > 0x5a000 &&
-            p0->mov.vy < 0.0f) {
+            p0->realAirTime > 0x5a000 &&
+            p0->airmov.vy < 0.0f) {
             player->pFlags &= UINT32_C(0xbbfff3f6);
             hurtplayer(player, -0xff);
         }
@@ -2464,7 +2465,7 @@ playerObject *FindBestMachineGunTarget(
             obj_gCheckObjectFlag(&pl->playerRoot, 0, 0x20) == 0 &&
             (jedi != 0 ||
              (pl->pEnemy != NULL && pl->pEnemy->pPlace != NULL &&
-              pl->pEnemy->pPlace->aiDf.daDelay == 2))) {
+              pl->pEnemy->pPlace->aiDf.ownerType == 2))) {
             int dist = physics_gGetRange(
                 &pl->playerRoot, &tank->playerRoot);
 
@@ -2542,9 +2543,9 @@ static void physics_move_postprocess(
         p0->mapinfo.entry != NULL &&
         (player->pFlags & UINT32_C(0x00000008)) != 0) {
         FVECTOR position = {
-            p0->pos.vx,
-            p0->validairground,
-            p0->pos.vz
+            (float)physics_trunc_float_to_i32(p0->pos.vx),
+            (float)physics_trunc_float_to_i32(p0->airGround),
+            (float)physics_trunc_float_to_i32(p0->pos.vz)
         };
 
         physics_launch_map_contact(
@@ -2584,9 +2585,9 @@ static int physics_move_start_fall(
 
     if ((player->pFlags & UINT32_C(0x00000009)) != 0) {
         attempt_fall =
-            p->pos.vy - p->airGround +
-                    (float)(p->height / 4) >
-                32.0f;
+            physics_trunc_float_to_i32(
+                p->pos.vy - p->airGround +
+                (float)(p->height / 4)) > 32;
     } else if (
         p->mapinfo.poly != NULL &&
         (physics_map_flags(p->mapinfo.poly) &
@@ -2594,7 +2595,8 @@ static int physics_move_start_fall(
         attempt_fall = 1;
     } else {
         attempt_fall =
-            p->pos.vy - p->airGround > 32.0f;
+            physics_trunc_float_to_i32(
+                p->pos.vy - p->airGround) > 32;
     }
     if (!attempt_fall ||
         animctrl_MotionNoLock(
@@ -2603,7 +2605,7 @@ static int physics_move_start_fall(
         return 0;
     }
 
-    p0->userdata[0] = (int32_t)gGlobalTimer;
+    p0->falltimer = (int32_t)gGlobalTimer;
     p0->standee = NULL;
     player->pFlags &= ~UINT32_C(0x00000008);
     player->paMotions[4].motionFlags |= UINT32_C(0x04000000);
@@ -2626,7 +2628,7 @@ static int physics_move_start_fall(
             }
             if (reverse_sub < 0x40) {
                 p0->angle.vy +=
-                    physics_move_arithmetic_shift_right(delta, 6);
+                    physics_move_arithmetic_shift_right(delta, 2);
             }
         } else {
             p0->reversoi = (int32_t)gGlobalTimer;
@@ -2658,7 +2660,7 @@ static int physics_move_start_fall(
     }
 
     if ((player->playerID == 9 || player->playerID == 0x2b) &&
-        LevelSelect == 10) {
+        GameStruct.CurrentLevel == 10) {
         player->pMotionCallBack = funcArray[48];
     } else {
         player->pMotionCallBack = funcArray[6];
@@ -2757,7 +2759,7 @@ void MovePlayer(physicsObject *p0)
         int newground;
         int diff;
 
-        if ((uint16_t)(player->playerID - 0x3e) > 1U) {
+        if ((uint16_t)(player->currentMotion - 0x3e) > 1U) {
             player->pFlags &= UINT32_C(0xbbffffff);
         }
         p0->pos.vx += p0->mov.vx;
@@ -2773,10 +2775,10 @@ void MovePlayer(physicsObject *p0)
             if ((float)diff <
                 fGlobalFrameRate * 256.0f * 0.25f) {
                 p0->pos.vy = (float)newground;
-                p0->validairground = (float)newground;
+                p0->airGround = (float)newground;
             }
         } else {
-            p0->validairground = p0->pos.vy;
+            p0->airGround = p0->pos.vy;
         }
         player->pFlags &= ~UINT32_C(0x00000008);
     } else {
@@ -3094,7 +3096,7 @@ void UpdateSceneObject(physicsObject *p0)
          (uint32_t)JPB_UPDATE_PHYSICS_FACING_LOCK) == 0) {
         int facing = 0;
 
-        target = (objectRoot *)player->target;
+        target = (objectRoot *)player->locked;
         playerpos =
             physics_gGetPosition(&player->playerRoot);
         targetpos = physics_gGetPosition(target);
@@ -3906,41 +3908,41 @@ int newclosestPoly(
                                     mvp.points[0].vx =
                                         (float)(0x8100 -
                                             (int)(uint16_t)fat[5]);
-                                    mvp.points[0].vy =
+                                    mvp.points[0].vz =
                                         (float)(
                                             (int16_t)(
                                                 (uint32_t)fat[5] >> 16) -
                                             0x7f00);
-                                    mvp.points[0].vz = (float)fat[3];
+                                    mvp.points[0].vy = (float)fat[3];
                                     mvp.points[1].vx =
                                         (float)(0x8100 -
                                             (int)(uint16_t)fat[6]);
-                                    mvp.points[1].vy =
+                                    mvp.points[1].vz =
                                         (float)(
                                             (int16_t)(
                                                 (uint32_t)fat[6] >> 16) -
                                             0x7f00);
-                                    mvp.points[1].vz =
+                                    mvp.points[1].vy =
                                         (float)(int16_t)(
                                             (uint32_t)fat[3] >> 16);
-                                    mvp.points[2].vx =
+                                    mvp.points[3].vx =
                                         (float)(0x8100 -
                                             (int)(uint16_t)fat[7]);
-                                    mvp.points[2].vy =
+                                    mvp.points[3].vz =
                                         (float)(
                                             (int16_t)(
                                                 (uint32_t)fat[7] >> 16) -
                                             0x7f00);
-                                    mvp.points[2].vz = (float)fat[4];
-                                    mvp.points[3].vx =
+                                    mvp.points[3].vy = (float)fat[4];
+                                    mvp.points[2].vx =
                                         (float)(0x8100 -
                                             (int)(uint16_t)fat[8]);
-                                    mvp.points[3].vy =
+                                    mvp.points[2].vz =
                                         (float)(
                                             (int16_t)(
                                                 (uint32_t)fat[8] >> 16) -
                                             0x7f00);
-                                    mvp.points[3].vz =
+                                    mvp.points[2].vy =
                                         (float)(int16_t)(
                                             (uint32_t)fat[4] >> 16);
                                     mvp.numsides = 4;
@@ -4083,7 +4085,7 @@ int physics_FindNearestEnemy(
     int dist = 0x1fffe;
     int index;
 
-    for (index = 0;
+    for (index = 2;
          index < JPB_PHYSICS_CAPACITY;
          ++index) {
         physicsObject *p = &maPhysicsData[index];
@@ -4336,25 +4338,25 @@ int physics_gCheckGround(playerObject *player)
 {
     physicsObject *physics =
         physics_from_root(&player->playerRoot);
-    int radius_offset = 0;
+    int height_offset = 0;
     int height;
 
     if ((player->pFlags & UINT32_C(9)) != 0) {
-        radius_offset = physics->radius / 4;
+        height_offset = physics->height / 4;
     } else if (
-        physics->lastpolyhit != NULL &&
+        physics->mapinfo.poly != NULL &&
         jpb_LevelDataContains(
-            physics->lastpolyhit,
-            sizeof(*physics->lastpolyhit)) &&
+            physics->mapinfo.poly,
+            sizeof(*physics->mapinfo.poly)) &&
         (leveldata[
-             (uint32_t)*physics->lastpolyhit &
+             (uint32_t)*physics->mapinfo.poly &
              UINT32_C(0x1ffff)] &
          INT32_C(0x20000)) != 0) {
         return 1;
     }
     height = physics_trunc_float_to_i32(
         physics->pos.vy - physics->airGround +
-        (float)radius_offset);
+        (float)height_offset);
     return height > 32;
 }
 
@@ -4586,7 +4588,7 @@ objectRoot *physics_gGetNearestTarget(
         }
         scene = (sceneObject *)candidate->pParent;
         player = (playerObject *)scene->pPlayer;
-        if (player->pEnemy->pPlace->aiDf.daDelay != type) {
+        if (player->pEnemy->pPlace->aiDf.ownerType != type) {
             continue;
         }
         range = physics_gGetRange(object0, candidate);
@@ -4836,6 +4838,12 @@ void physics_gSetPosition(
     physics->lastpos.vy = (float)y;
     physics->pos.vz = (float)z;
     physics->lastpos.vz = (float)z;
+    /* A freed slot has object ID -1. Retail still indexes with it (the Core
+     * finale lifts Maul's freed slot out of the pit every frame) and writes
+     * in front of the scene and physics tables. That memory is not ours. */
+    if (physics->physicsRoot.objectID < 0) {
+        return;
+    }
     scene_gSetSceneModelMatrixFV(
         physics->physicsRoot.objectID,
         &physics->angle,
@@ -4860,8 +4868,8 @@ void physics_gSetRecoil(
     }
     if (REV == 0) {
         playerObject *target = player->target;
-        FVECTOR *position = &physics->pos;
-        FVECTOR *target_position = NULL;
+        VECTOR *position = &physics->vpos;
+        VECTOR *target_position = NULL;
 
         if (target != NULL) {
             sceneObject *target_scene =
@@ -4869,13 +4877,13 @@ void physics_gSetRecoil(
             physicsObject *target_physics =
                 (physicsObject *)target_scene->pPhysics;
 
-            target_position = &target_physics->pos;
+            target_position = &target_physics->vpos;
         }
         if (position != NULL && target_position != NULL) {
             physics->angle.vy =
                 ratan2(
-                    (int)(target_position->vx - position->vx),
-                    (int)(target_position->vz - position->vz)) &
+                    target_position->vx - position->vx,
+                    target_position->vz - position->vz) &
                 0x0fff;
         } else {
             physics->angle.vy = 0;
@@ -4912,13 +4920,13 @@ void physics_gSnapShotPosition(
                 NULL,
                 &p->pos,
                 &p->snapshotpos);
-            p->snapshotpos.vy += (float)yoffset;
+            p->pos.vy += (float)yoffset;
             if ((model->flags & UINT32_C(0x20)) != 0) {
                 VECTOR *pelvis =
                     coll_GetNodeCenter(
-                        player->playerID, 0);
+                        player->playernum, 0);
 
-                p->snapshotpos.vy =
+                p->pos.vy =
                     (float)pelvis->vy;
             }
             scene_gSetSceneModelMatrixFV(
@@ -4972,7 +4980,7 @@ void physics_gTurnToAttack(
     delta = wrapped_delta >= 0x0800u
                 ? (int)wrapped_delta - 0x1000
                 : (int)wrapped_delta;
-    if (physics->vmov.vx != 0 &&
+    if (physics->constmov.vz != 0.0f &&
         anim_CheckFreeze(&physics->physicsRoot) == 0 &&
         delta != 0) {
         physics->angle.vy -=
@@ -4999,7 +5007,6 @@ void physics_gTurnToFace(
     int delta;
     int turn = 0;
     int turn_speed;
-    int64_t scaled;
 
     if (gSCENE_READY != 0 &&
         (((physics->flags & 0x00400060u) != 0) ||
@@ -5058,15 +5065,7 @@ void physics_gTurnToFace(
     }
 
     physics->flags |= 0x00001000u;
-    scaled = (int64_t)turn * (int64_t)gGlobalFrameRate;
-    if (scaled < 0) {
-        physics->angle.vy +=
-            (int)(-1 -
-                  ((-scaled - 1) / JPB_FIXED_ONE));
-    } else {
-        physics->angle.vy +=
-            (int)(scaled / JPB_FIXED_ONE);
-    }
+    physics->angle.vy += flexmul(turn, gGlobalFrameRate);
 }
 
 /* 0xE1F10, 410 bytes, local, 5 named locals

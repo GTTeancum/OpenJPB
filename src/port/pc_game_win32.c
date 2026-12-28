@@ -478,6 +478,9 @@ typedef struct PcPlayerAssets {
     char cad[MAX_PATH];
     char bmd[MAX_PATH];
     char cmb[MAX_PATH];
+    /* Voice bank source: a stock model's own name (loader_LoadJedi), which
+     * can differ from its animation file; a mod's animation path. */
+    char voice[MAX_PATH];
 } PcPlayerAssets;
 
 typedef struct PcLoadScreenPresentation {
@@ -1743,7 +1746,9 @@ static int pc_configure_player_assets(
 {
     char directory[MAX_PATH];
     char relative_path[MAX_PATH];
-    const char *model_name;
+    const char *cad_name;
+    const char *bmd_name;
+    const char *cmb_name;
     int written;
     const JPBModCharacter *mod = jpb_ModCharacterById(model_id);
     if (assets != NULL && mod != NULL) {
@@ -1751,6 +1756,7 @@ static int pc_configure_player_assets(
             strlen(mod->bmd) >= sizeof(assets->bmd) ||
             strlen(mod->cmb) >= sizeof(assets->cmb)) return 0;
         strcpy(assets->cad, mod->cad);
+        strcpy(assets->voice, mod->cad);
         strcpy(assets->bmd, mod->bmd);
         strcpy(assets->cmb, mod->cmb);
         return 1;
@@ -1761,12 +1767,15 @@ static int pc_configure_player_assets(
         !pc_get_asset_directory(directory, sizeof(directory))) {
         return 0;
     }
-    model_name = sModelNames[model_id];
+    jpb_LoaderPlayerAssetNames(
+        model_id, &cad_name, &bmd_name, &cmb_name);
+    snprintf(
+        assets->voice, sizeof(assets->voice), "%s", sModelNames[model_id]);
     written = snprintf(
         relative_path,
         sizeof(relative_path),
         "res\\animation\\%s.cad",
-        model_name);
+        cad_name);
     if (written < 0 || (size_t)written >= sizeof(relative_path) ||
         !pc_default_asset_path(
             assets->cad,
@@ -1779,7 +1788,7 @@ static int pc_configure_player_assets(
         relative_path,
         sizeof(relative_path),
         "res\\MODEL\\%s.bmd",
-        model_name);
+        bmd_name);
     if (written < 0 || (size_t)written >= sizeof(relative_path) ||
         !pc_default_asset_path(
             assets->bmd,
@@ -1792,7 +1801,7 @@ static int pc_configure_player_assets(
         relative_path,
         sizeof(relative_path),
         "res\\combo\\%s.cmb",
-        model_name);
+        cmb_name);
     return written >= 0 &&
         (size_t)written < sizeof(relative_path) &&
         pc_default_asset_path(
@@ -1823,7 +1832,7 @@ static JPBPCAudio *pc_create_current_game_audio(
                 (int)GameStruct.ModelSelect[1]);
             return NULL;
         }
-        player_two_cad_path = player_two_assets.cad;
+        player_two_cad_path = player_two_assets.voice;
     }
     audio = jpb_PCAudioCreate(
         world_path,
@@ -2138,6 +2147,7 @@ static int pc_start_selected_gameplay(
         selected_model);
     LevelSelect = (char)selected_level;
     menu_levelSelect();
+    jpb_GameRuntimeCarryCampaign();
     jpb_PCLogSetCheckpoint(
         "gameplay handoff menu level-select complete level=%d",
         selected_level);
@@ -2152,7 +2162,7 @@ static int pc_start_selected_gameplay(
         jpb_PCAudioDestroy(*audio);
         *audio = pc_create_current_game_audio(
             mesh_path,
-            player_assets->cad,
+            player_assets->voice,
             selected_level,
             audio_output_enabled,
             audio_generation_count);
@@ -2347,15 +2357,17 @@ static int pc_start_selected_gameplay(
         return result;
     }
 #if defined(JPB_PC_HAS_UFBX)
-    if (!fbx_import_result) {
+    /* loader_LevelLoad skips the FBX for Mini2 (level 12): it has none. */
+    if (selected_level != 12 && !fbx_import_result) {
         fprintf(stderr, "canonical FBX import failed: %s\n", fbx_error);
         jpb_PCLog(
             "gameplay handoff failed stage=canonical-fbx-import error=%s",
             fbx_error);
         return JPB_GAME_RUNTIME_LOAD_FAILED;
     }
-    *fbx_level_loaded = 1;
-    jpb_GameRuntimeSetLevelRenderMesh(runtime, &fbx_level->mesh);
+    *fbx_level_loaded = fbx_import_result;
+    jpb_GameRuntimeSetLevelRenderMesh(
+        runtime, fbx_import_result ? &fbx_level->mesh : NULL);
 #endif
     pc_apply_control_scheme_overrides(input);
     jpb_PCLogSetCheckpoint(
@@ -2518,8 +2530,14 @@ static unsigned pc_controller_count(void *user_data)
         return 0;
     }
     count = jpb_PCXInputConnectedCount(&input->xinput);
+    /* checkP2Device sets bit 1 when player two joins, whatever player one
+     * uses, and it stays set for the two-player session: one pad beside a
+     * keyboard is still a present player two. */
     padExist = (uint8_t)((count >= 1 ? 1u : 0u) |
-                         (count >= 2 ? 2u : 0u));
+                         (count >= 2 ? 2u : 0u) |
+                         (GameStruct.NumPlayers == 2 &&
+                          (p2Connected != 0 || (padExist & 2u) != 0)
+                              ? 2u : 0u));
     return count;
 }
 
@@ -2597,6 +2615,9 @@ static void pc_refresh_controller_ownership(PcInput *input)
             input->playerOneUsesKeyboard ? "keyboard" : "xinput");
     }
     p2Connected = player_two_user >= 0;
+    if (p2Connected != 0) {
+        padExist |= 2u;
+    }
     player2InputType = p2Connected ? 1 : 0;
 }
 
@@ -4533,6 +4554,9 @@ static uint32_t pc_read_pad_uncached(int32_t pad_index, void *user_data)
             if (input->headlessPhaseIndependentPlayers &&
                 pad_index == 1) {
                 headless_bits = input->headlessPhasePlayerTwoBits;
+                /* A scripted second player stands for a connected pad. */
+                p2Connected = 1;
+                padExist |= 2u;
             }
         }
         keyboard_player = pc_keyboard_player(input);
@@ -9538,6 +9562,9 @@ static int pc_parse_headless_buttons(
             length == 4 && strncmp(cursor, "lock", length) == 0) {
             button = JPB_PAD_LOCK_ON;
         } else if (
+            length == 4 && strncmp(cursor, "item", length) == 0) {
+            button = JPB_PAD_ITEM;
+        } else if (
             length == 4 && strncmp(cursor, "jump", length) == 0) {
             button = JPB_PAD_JUMP;
         } else if (
@@ -11295,7 +11322,7 @@ static void pc_print_usage(const char *program)
         "[--headless] [--hidden-window] [--control-harness] [--review-fighter-audio] "
         "[--review-menu ID] "
         "[--review-level-complete | --review-level-complete-two-player] "
-        "[--review-score points] "
+        "[--review-score points] [--review-complete-level 1..15] "
         "[--review-fed-ending | --review-fed-ending-two-player] "
         "[--enemy-placement-diagnostics] "
         "[--profile-runtime] "
@@ -11395,6 +11422,10 @@ static void pc_print_usage(const char *program)
         "with no world path, the installed front end is shown and its "
         "FED/player/enemy assets are resolved relative to the executable\n"
         "--invincible keeps the players at full health (testing).\n"
+        "--review-boss-ending placement (repeatable) fights the bosses the "
+        "level activates and reports how the level ends; "
+        "[--review-boss-drain n] [--review-boss-rest-step n] [--review-boss-flag n] [--review-boss-ranged] [--review-boss-watch placement] "
+        "[--review-boss-before x y z] [--review-boss-after x y z].\n"
         "--quickload level skips the front end and loads a named installed "
         "level for development\n"
         "keys: arrows/WASD move, J/K/L attacks, Shift block, "
@@ -13435,6 +13466,35 @@ static void pc_isolate_fed_hover_boss_intro(
     GameStruct.screenShotFlag = 0;
 }
 
+/* Retail menu_initLoadBar (0xC9B20) plays an entry movie only for levels 1
+ * and 8; level 1's front-end route also plays its opening. */
+static unsigned pc_expected_handoff_movies(void)
+{
+    int level = (int)(uint8_t)GameStruct.CurrentLevel;
+
+    return level == 1 ? 2u : level == 8 ? 1u : 0u;
+}
+
+/* The submitted pose is either the authored frame itself or its crossfaded
+ * copy (jpb_AnimationBlendFrame), which may differ only in joint angles. */
+static int pc_frame_is_authored_pose(
+    const _animFrame *posed, const _animFrame *authored)
+{
+    if (posed == authored) {
+        return 1;
+    }
+    return posed != NULL && authored != NULL &&
+        jpb_AnimationBlendSeconds() > 0.0f &&
+        memcmp(&posed->v3RootTranslation, &authored->v3RootTranslation,
+               sizeof(posed->v3RootTranslation)) == 0 &&
+        memcmp(&posed->v3RootTranslationDelta,
+               &authored->v3RootTranslationDelta,
+               sizeof(posed->v3RootTranslationDelta)) == 0 &&
+        memcmp(posed->av3JointAngleDeltas, authored->av3JointAngleDeltas,
+               sizeof(posed->av3JointAngleDeltas)) == 0 &&
+        memcmp(posed->event, authored->event, sizeof(posed->event)) == 0;
+}
+
 static int pc_enemy_is_active(const wsl_ENEMY *target)
 {
     const Node *node;
@@ -13565,6 +13625,296 @@ static int pc_position_for_combat_validation(
            JPB_PHYSICS_RESULT_OK;
 }
 
+/* Test only (--review-boss-ending): the level activates its own bosses and
+ * controllers. This keeps the player beside a listed boss so scripted attacks
+ * can land, optionally wears the boss down to one hit, and reports what the
+ * level does after it dies. It never touches nextLevel or the finish flag;
+ * --review-boss-flag only supplies an earlier objective's story flag. */
+typedef struct PcBossEndingReview {
+    int placements[24];
+    int seen[24];
+    int lastEnergy[24];
+    int lastState[24];
+    uint32_t stepsSeen[24];
+    int dead[24];
+    int watchOnly[24]; /* Reported, never approached, hurt or awaited. */
+    int count;
+    int drain;
+    uint32_t restSteps; /* Script steps in which the player backs off. */
+    FVECTOR before[8]; /* Approach: retail links depend on wake-up order. */
+    int beforeCount;
+    int beforeNext;
+    FVECTOR after[8];
+    int afterCount;
+    int afterNext;
+    int clearFrame;
+    int reportFrame;
+    int handoffFrame;
+    int quiet; /* Release every button while the boss is in a rest step. */
+    FVECTOR safe; /* Last firm footing, so chasing a boss cannot fall. */
+    int safeSet;
+    int steadyFrames;
+    int ranged; /* Boss hovers out of reach: end it from where we stand. */
+    int rangedFrame;
+    float steadyHeight;
+    int flag; /* Story flag an earlier objective would have set, or 0. */
+} PcBossEndingReview;
+
+static void pc_boss_ending_place(
+    JPBGameRuntime *runtime, const FVECTOR *position, const FVECTOR *face)
+{
+    if (!jpb_TestPlacePlayer(runtime, position, 0)) return;
+    if (face != NULL) {
+        int32_t facing = ratan2((int32_t)(face->vx - position->vx),
+                                (int32_t)(face->vz - position->vz)) & 0x0fff;
+        runtime->physics->angle.vy = facing;
+        runtime->physics->face.vy = facing;
+    }
+}
+
+/* Reports the level scripts that watch a boss, and the script flags. */
+static void pc_boss_ending_report_links(
+    const JPBGameRuntime *runtime, int boss_id, int frame)
+{
+    int index;
+    int extension;
+    unsigned byte;
+
+    printf("boss_ending event=flags frame=%d bits=", frame);
+    for (byte = 0; byte < sizeof(abGlobalBits); ++byte) {
+        printf("%02x", abGlobalBits[byte]);
+    }
+    putchar('\n');
+    for (index = 0; index < runtime->world->nEnemy; ++index) {
+        const wsl_BAP_PLACEMENT *placement = runtime->world->apEnemy[index];
+        const wsl_ENEMY *linked;
+
+        if (placement == NULL) continue;
+        for (extension = 0; extension < 12; ++extension) {
+            if (placement->aiDf.enemyExt[extension] == boss_id) break;
+        }
+        if (extension == 12 || boss_id == 0) continue;
+        linked = pc_enemy_for_placement(runtime, index);
+        {
+            VECTOR *at = linked != NULL && linked->pPlayer != NULL
+                ? physics_gGetPosition(&linked->pPlayer->playerRoot) : NULL;
+
+            printf("boss_ending event=linked frame=%d id=%d status=%d ai=%d "
+                   "step=%d loc=%d/%d/%d\n", frame, index,
+                   (int)placement->status,
+                   linked != NULL ? (int)linked->aiNum : (int)placement->aiNum,
+                   linked != NULL ? (int)linked->currAIMode : -1,
+                   at != NULL ? (int)at->vx : 0, at != NULL ? (int)at->vy : 0,
+                   at != NULL ? (int)at->vz : 0);
+        }
+    }
+}
+
+static void pc_review_boss_ending(
+    PcBossEndingReview *review, JPBGameRuntime *runtime, int frame)
+{
+    int i;
+    int all_dead = 1;
+    int unseen = 0;
+    int any_seen = 0;
+    int any_resting = 0;
+    int any_fighting = 0;
+    int placed = 0;
+    int locked;
+
+    {
+        static JPBEnemyScriptRefusal reported;
+
+        if (jpb_enemy_last_refusal.count != reported.count) {
+            int same = jpb_enemy_last_refusal.enemyID == reported.enemyID &&
+                jpb_enemy_last_refusal.step == reported.step &&
+                jpb_enemy_last_refusal.opcode == reported.opcode;
+
+            reported = jpb_enemy_last_refusal;
+            if (!same) {
+                printf("script_refused frame=%d id=%d ai=%d step=%d "
+                       "opcode=0x%x result=%d\n", frame, reported.enemyID,
+                       reported.aiNum, reported.step,
+                       (unsigned)reported.opcode, reported.result);
+            }
+        }
+    }
+    if (review->count == 0 || review->handoffFrame != 0) return;
+    if (GameStruct.gameMode != 6 || nextLevel != 0) {
+        review->handoffFrame = frame + 1;
+        printf("boss_ending event=level-finished frame=%d mode=%d next=%d "
+               "level=%d\n", frame, (int)GameStruct.gameMode, (int)nextLevel,
+               (int)LevelSelect);
+        return;
+    }
+    if (runtime->player == NULL || runtime->physics == NULL) return;
+    review->quiet = 0;
+    if (review->flag > 1 && review->flag < 128 && frame == 1) {
+        abGlobalBits[review->flag >> 3] |=
+            (uint8_t)(1U << (review->flag & 7));
+    }
+    if (frame > 0 && frame % 300 == 0 && frame != review->reportFrame) {
+        review->reportFrame = frame;
+        for (i = 0; i < review->count; ++i) {
+            pc_boss_ending_report_links(runtime, review->placements[i], frame);
+        }
+    }
+    locked = (runtime->player->pFlags & UINT32_C(2)) != 0 ||
+        runtime->world->overRideDolly > 0;
+    if (review->beforeNext < review->beforeCount) {
+        if (!locked && frame >= 40 * (review->beforeNext + 1)) {
+            pc_boss_ending_place(
+                runtime, &review->before[review->beforeNext++], NULL);
+        }
+        review->quiet = 1;
+        return;
+    }
+    /* A fall resets the whole encounter (enemy_ResetEnemies), which would hide
+     * the ending under review. */
+    if (review->safeSet &&
+        runtime->physics->pos.vy < review->safe.vy - 200.0f) {
+        pc_boss_ending_place(runtime, &review->safe, NULL);
+    } else if (runtime->physics->pos.vy == review->steadyHeight) {
+        /* Neither a jump nor a fall holds one height for this long. */
+        if (++review->steadyFrames >= 20) {
+            review->safe = runtime->physics->pos;
+            review->safeSet = 1;
+        }
+    } else {
+        review->steadyFrames = 0;
+    }
+    review->steadyHeight = runtime->physics->pos.vy;
+    for (i = 0; i < review->count; ++i) {
+        wsl_ENEMY *boss;
+        physicsObject *physics;
+        int energy;
+        int resting;
+
+        boss = pc_enemy_for_placement(runtime, review->placements[i]);
+        if (review->dead[i]) {
+            /* Staged fights send the same guards in again. */
+            if (boss == NULL || boss->pPlayer == NULL) continue;
+            review->dead[i] = 0;
+            review->clearFrame = 0;
+        }
+        if (boss == NULL || boss->pPlayer == NULL ||
+            boss->pPlayer->playerRoot.pParent == NULL) {
+            if (review->seen[i]) {
+                review->dead[i] = 1;
+                printf("boss_ending event=gone id=%d frame=%d "
+                       "last_energy=%d\n", review->placements[i], frame,
+                       review->lastEnergy[i]);
+            } else if (!review->watchOnly[i]) unseen = 1;
+            continue;
+        }
+        energy = game_gGetEnergy(boss->pPlayer->playernum);
+        physics = (physicsObject *)((sceneObject *)
+            boss->pPlayer->playerRoot.pParent)->pPhysics;
+        resting = (review->restSteps &
+            (UINT32_C(1) << (boss->currAIMode & 31))) != 0;
+        {
+            /* Several bosses count hits in their scripts and refill their
+             * health, so the script state is the progress to report. */
+            int state = (int)((boss->aiNum & 0xff) << 16) |
+                (int)(boss->counter[0] & 0xffff);
+            uint32_t step = UINT32_C(1) << (boss->currAIMode & 31);
+            if (!review->seen[i] || state != review->lastState[i] ||
+                (review->stepsSeen[i] & step) == 0 || frame % 300 == 0) {
+                printf("boss_ending event=%s id=%d frame=%d energy=%d "
+                       "health=%d script=%d step=%d counter0=%u "
+                       "boss=%.0f/%.0f/%.0f player=%.0f/%.0f/%.0f\n",
+                       review->seen[i] ? "state" : "active",
+                       review->placements[i], frame, energy, boss->hitPoints,
+                       (int)boss->aiNum, (int)boss->currAIMode,
+                       (unsigned)boss->counter[0],
+                       physics != NULL ? physics->pos.vx : 0.0f,
+                       physics != NULL ? physics->pos.vy : 0.0f,
+                       physics != NULL ? physics->pos.vz : 0.0f,
+                       runtime->physics->pos.vx, runtime->physics->pos.vy,
+                       runtime->physics->pos.vz);
+            }
+            review->stepsSeen[i] = (state == review->lastState[i]
+                ? review->stepsSeen[i] : 0) | step;
+            review->seen[i] = 1;
+            review->lastState[i] = state;
+            review->lastEnergy[i] = energy;
+        }
+        if (review->watchOnly[i]) continue;
+        if (energy <= 0) continue; /* Death animation still playing. */
+        all_dead = 0;
+        if (resting) {
+            any_resting = 1;
+            continue;
+        }
+        any_fighting = 1;
+        if (review->drain > 0 && energy > 1 && frame % 30 == 0 &&
+            (runtime->player->pFlags & UINT32_C(2)) == 0) {
+            energy = energy > review->drain ? energy - review->drain : 1;
+            (void)game_gSetEnergy(boss->pPlayer->playernum, energy);
+        }
+        if (review->ranged) {
+            /* The death half of braindmg_DeathReaction; the rest of it needs
+             * the contact record of a real blow. */
+            if (energy == 1 && review->rangedFrame == 0) {
+                review->rangedFrame = frame + 60;
+            } else if (review->rangedFrame != 0 &&
+                       frame == review->rangedFrame) {
+                review->rangedFrame = 0;
+                int move = boss->pPlayer->paiMemory != NULL
+                    ? ai_Death(boss->pPlayer, 0) : 23;
+
+                if (move > 7 || boss->pPlayer->paiMemory == NULL) {
+                    move += boss->pPlayer->subOffset;
+                }
+                printf("boss_ending event=ranged-kill id=%d frame=%d "
+                       "move=%d of %d actor=%d\n", review->placements[i],
+                       frame, move, (int)boss->pPlayer->maxMotions,
+                       (int)boss->pPlayer->playerID);
+                (void)game_gSetEnergy(boss->pPlayer->playernum, 0);
+                if (move >= 0 && move < boss->pPlayer->maxMotions) {
+                    (void)animctrl_MotionNoLock(
+                        &boss->pPlayer->playerRoot,
+                        &boss->pPlayer->paMotions[move]);
+                }
+                if (boss->pPlayer->playerID == 35) boss->exit_flag = 1;
+                boss->pPlayer->groundDelay = gGlobalTimer + UINT32_C(0x2800);
+                boss->pPlayer->pFlags |= UINT32_C(0x400);
+            }
+            continue;
+        }
+        /* An arena camera override is normal in a fight; only a script that
+         * holds the player blocks the approach. */
+        if (physics != NULL && !placed && frame % 40 == 0 &&
+            (runtime->player->pFlags & UINT32_C(2)) == 0) {
+            FVECTOR position = physics->pos;
+            position.vz += 80.0f;
+            runtime->player->target = boss->pPlayer;
+            pc_boss_ending_place(runtime, &position, &physics->pos);
+            review->steadyFrames = 0;
+            placed = 1;
+        }
+    }
+    review->quiet = any_resting && !any_fighting;
+    /* A boss that has not appeared may be waiting for the player to walk on
+     * to its map trigger, so the walk may go ahead without it. */
+    for (i = 0; i < review->count; ++i) {
+        any_seen |= review->seen[i] && !review->watchOnly[i];
+    }
+    if (!all_dead || (unseen &&
+        (!any_seen || review->afterNext >= review->afterCount))) return;
+    if (review->clearFrame == 0) {
+        review->clearFrame = frame;
+        printf("boss_ending event=all-defeated frame=%d\n", frame);
+    }
+    if (review->afterNext < review->afterCount && !locked &&
+        frame >= review->clearFrame + 120 * (review->afterNext + 1)) {
+        FVECTOR *position = &review->after[review->afterNext++];
+        pc_boss_ending_place(runtime, position, NULL);
+        printf("boss_ending event=walk-to frame=%d loc=%.0f/%.0f/%.0f\n",
+               frame, position->vx, position->vy, position->vz);
+    }
+}
+
 int main(int argc, char **argv)
 {
     JPBGameRuntime runtime;
@@ -13656,6 +14006,7 @@ int main(int argc, char **argv)
     int review_fed_ending = 0;
     int review_fighter_audio = 0;
     int review_score = 20000;
+    int review_complete_level = 1;
     int review_disable_ai = 0;
     int review_menu = -1;
     int title_main_select = -1;
@@ -13671,6 +14022,7 @@ int main(int argc, char **argv)
     int force_enemy_placement = -1;
     int force_enemy_energy = -1;
     int invincible = 0;
+    PcBossEndingReview boss_ending = {0};
     int game_counter = -1;
     int force_enemy_mode = -1;
     int force_enemy_counter_index = -1;
@@ -13837,6 +14189,11 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[index], "--review-score") == 0 && index + 1 < argc) {
             review_score = atoi(argv[++index]);
             if (review_score < 0 || review_score > 999999) return 2;
+        } else if (strcmp(argv[index], "--review-complete-level") == 0 &&
+                   index + 1 < argc) {
+            review_complete_level = atoi(argv[++index]);
+            if (review_complete_level < 1 || review_complete_level > 15)
+                return 2;
         } else if (strcmp(argv[index], "--title") == 0) {
             title_active = 1;
             title_diagnostic = 1;
@@ -14270,6 +14627,45 @@ int main(int argc, char **argv)
                 pc_print_usage(argv[0]);
                 return 2;
             }
+        } else if (strcmp(argv[index], "--review-boss-ending") == 0 &&
+                   index + 1 < argc && boss_ending.count < 24) {
+            boss_ending.placements[boss_ending.count++] = atoi(argv[++index]);
+            invincible = 1;
+            synthetic_input_requested = 1;
+        } else if (strcmp(argv[index], "--review-boss-drain") == 0 &&
+                   index + 1 < argc) {
+            boss_ending.drain = atoi(argv[++index]);
+            synthetic_input_requested = 1;
+        } else if (strcmp(argv[index], "--review-boss-watch") == 0 &&
+                   index + 1 < argc && boss_ending.count < 24) {
+            boss_ending.watchOnly[boss_ending.count] = 1;
+            boss_ending.placements[boss_ending.count++] =
+                atoi(argv[++index]);
+            synthetic_input_requested = 1;
+        } else if (strcmp(argv[index], "--review-boss-ranged") == 0) {
+            boss_ending.ranged = 1;
+        } else if (strcmp(argv[index], "--review-boss-flag") == 0 &&
+                   index + 1 < argc) {
+            boss_ending.flag = atoi(argv[++index]);
+            synthetic_input_requested = 1;
+        } else if (strcmp(argv[index], "--review-boss-rest-step") == 0 &&
+                   index + 1 < argc) {
+            boss_ending.restSteps |= UINT32_C(1) << (atoi(argv[++index]) & 31);
+            synthetic_input_requested = 1;
+        } else if (strcmp(argv[index], "--review-boss-before") == 0 &&
+                   index + 3 < argc && boss_ending.beforeCount < 8) {
+            FVECTOR *before = &boss_ending.before[boss_ending.beforeCount++];
+            before->vx = (float)atof(argv[++index]);
+            before->vy = (float)atof(argv[++index]);
+            before->vz = (float)atof(argv[++index]);
+            synthetic_input_requested = 1;
+        } else if (strcmp(argv[index], "--review-boss-after") == 0 &&
+                   index + 3 < argc && boss_ending.afterCount < 8) {
+            FVECTOR *after = &boss_ending.after[boss_ending.afterCount++];
+            after->vx = (float)atof(argv[++index]);
+            after->vy = (float)atof(argv[++index]);
+            after->vz = (float)atof(argv[++index]);
+            synthetic_input_requested = 1;
         } else if (strcmp(argv[index], "--invincible") == 0) {
             invincible = 1;
         } else if (strcmp(argv[index], "--game-counter") == 0 &&
@@ -15624,6 +16020,9 @@ int main(int argc, char **argv)
             free(pixels);
             return 4;
         }
+        printf("level_fbx=1 batches=%zu vertices=%zu triangles=%zu\n",
+            fbx_level.mesh.batchCount, fbx_level.mesh.vertices,
+            fbx_level.mesh.triangles);
 #else
         fputs(
             "required FBX level rendering is unavailable; configure "
@@ -15725,6 +16124,7 @@ int main(int argc, char **argv)
              * resource initialization must not erase their health/state. */
             gamestruct gameplay_before_menu = GameStruct;
             menu_mainInitMenu(0);
+            jpb_GameRuntimeBeginSession();
             if (review_fed_ending || (review_menu >= 0 && quickload_level != NULL))
                 GameStruct = gameplay_before_menu;
         }
@@ -15794,8 +16194,8 @@ int main(int argc, char **argv)
         /* Process-local fixture using the normal gameplay completion owner. */
         menu_setNumPlayers((unsigned)review_level_complete);
         GameStruct.continueAble = 1;
-        GameStruct.CurrentLevel = 1;
-        LevelSelect = 1;
+        GameStruct.CurrentLevel = (uint8_t)review_complete_level;
+        LevelSelect = (char)review_complete_level;
         GameStruct.aCharacterData[0].Score = review_score;
         GameStruct.aCharacterData[1].Score = review_score;
         GameStruct.ModelSelect[0] = (int16_t)jpb_ModDonor(player_model);
@@ -15875,7 +16275,9 @@ int main(int argc, char **argv)
     if (!input.headless && !mute) {
         audio = pc_create_current_game_audio(
             mesh_path,
-            cad_path,
+            player_model_override && using_installed_assets
+                ? selected_player_assets.voice
+                : cad_path,
             jpb_LevelIndexFromPath(mesh_path),
             audio_output_enabled,
             &audio_generation_count);
@@ -15897,6 +16299,12 @@ int main(int argc, char **argv)
         playXA(5, (int)OptionStruct.musicVolume * 2, 1);
     }
 
+    if (boss_ending.count != 0) {
+        /* Direct level loads sit outside story play; the retail next-level
+         * hand-off only runs in story gameplay (mode 6). */
+        GameStruct.gameMode = 6;
+        GameStruct.inMenuFlag = 0;
+    }
     if (input.headless) {
         while (frame_count < frame_limit) {
             int selected_front_end_level = 0;
@@ -15907,7 +16315,7 @@ int main(int argc, char **argv)
             (void)pc_start_pending_movie(&input);
             input.headlessActive = frame_count > 0;
             pc_select_headless_phase(
-                &input, frame_count - 1);
+                &input, boss_ending.quiet ? -1 : frame_count - 1);
             pc_select_fed_traversal_input(
                 &input, &runtime, frame_count - 1);
             if (movie_playback.active) {
@@ -16022,8 +16430,10 @@ int main(int argc, char **argv)
                     result = JPB_GAME_RUNTIME_LOAD_FAILED;
                 } else {
                     if (invincible) pc_keep_players_at_full_health();
+                    pc_review_boss_ending(&boss_ending, &runtime, frame_count);
                     result = jpb_GameRuntimeFrame(
                         &runtime, 1.0f / 60.0f, &framebuffer, &stats);
+                    pc_review_boss_ending(&boss_ending, &runtime, frame_count);
                 }
                 if (result == JPB_GAME_RUNTIME_OK &&
                     front_end_playable_handoff &&
@@ -18203,11 +18613,11 @@ int main(int argc, char **argv)
              load_screen_presentation.presented ||
          load_screen_presentation.failures != 0 ||
          input.movieRequestCount !=
-             ((int)(uint8_t)GameStruct.CurrentLevel == 1 ? 2u : 1u) ||
+             pc_expected_handoff_movies() ||
          input.movieResolvedCount !=
-             ((int)(uint8_t)GameStruct.CurrentLevel == 1 ? 2u : 1u) ||
+             pc_expected_handoff_movies() ||
          input.movieLaunchCount !=
-             ((int)(uint8_t)GameStruct.CurrentLevel == 1 ? 2u : 1u) ||
+             pc_expected_handoff_movies() ||
          input.movieStartFailureCount != 0)) {
         fprintf(
             stderr,
@@ -18992,8 +19402,9 @@ int main(int argc, char **argv)
              * ownership remains required by every ordinary enemy run. */
             (!input.validateRadar &&
              !input.validateRadar1080 &&
-             runtime.enemyScene->pKeyFrameModel !=
-                 runtime.enemyAnimation->pCurrentAnimFrame);
+             !pc_frame_is_authored_pose(
+                 runtime.enemyScene->pKeyFrameModel,
+                 runtime.enemyAnimation->pCurrentAnimFrame));
 
         if (enemy_state_invalid) {
             fprintf(
@@ -19071,8 +19482,9 @@ int main(int argc, char **argv)
                 runtime.enemyModel.pRootNode != NULL,
                 runtime.enemyScene != NULL &&
                     runtime.enemyAnimation != NULL &&
-                    runtime.enemyScene->pKeyFrameModel ==
-                        runtime.enemyAnimation->pCurrentAnimFrame,
+                    pc_frame_is_authored_pose(
+                        runtime.enemyScene->pKeyFrameModel,
+                        runtime.enemyAnimation->pCurrentAnimFrame),
                 runtime.enemyRenderedTriangles != 0);
             result = JPB_GAME_RUNTIME_RENDER_FAILED;
         }

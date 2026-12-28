@@ -1471,7 +1471,7 @@ static int test_reachable_menu_entry_initialization(void)
     CHECK(menuVars.oldpad[0] == UINT32_C(0x12345678));
     CHECK(menuVars.oldpad[1] == UINT32_C(0x87654321));
     CHECK(menuVars.itemSelect == 0);
-    CHECK(menuVars.vramx == 0);
+    CHECK(menuVars.vramx == 10);
     CHECK(menuVars.vramy == 11);
     CHECK(menuVars.pSelect == 0);
     CHECK(menuVars.mmX == 99);
@@ -1528,14 +1528,16 @@ static int test_reachable_menu_entry_initialization(void)
     GameStruct.NumPlayers = 2;
     GameStruct.ModelSelect[0] = 0;
     GameStruct.ModelSelect[1] = 4;
-    menuVars.pselectMode[0].mode = 1;
-    menuVars.pselectMode[1].mode = 1;
+    menuVars.bitSwap[0] = 1;
+    menuVars.bitSwap[1] = 1;
+    menuVars.pSelect = 3;
     menu_pushMenu(0x1a);
     CHECK(menuVars.menuModeSP == 1);
     CHECK(LevelSelect == 9);
     menu_initNewMenu();
-    CHECK(trace.scanCalls == 31);
-    CHECK(trace.lastScanLevel == 30);
+    CHECK(trace.scanCalls == 0);
+    CHECK(menuVars.pSelect == 0);
+    CHECK(menuVars.mmvTriggers[0] == 1);
     CHECK(menuVars.menuModeSP == 3);
     CHECK(menuVars.menuMode[2] == 0);
     CHECK(menuVars.menuMode[3] == 0x1a);
@@ -2513,6 +2515,37 @@ static int test_title_command_interpreter(void)
     menu_mainMenu(mainMdef);
     CHECK(menuVars.mmSelect1[0] == 0);
     CHECK(menuVars.yoffset == -30);
+
+    /* The slide gates input. Retail 0xCD610 truncates the moved offset, so it
+     * ends within 15 frames at every resolution (720p took 20 when the step
+     * itself was truncated). */
+    {
+        static const float scales[] = {
+            1.0f / 3.0f, 4.0f / 9.0f, 0.5f, 2.0f / 3.0f, 1.0f, 2.0f };
+        const float saved_scale = scaleAdjustmentMM;
+        size_t scale_index;
+        int direction;
+
+        menuVars.pad[0] = 0;
+        for (scale_index = 0;
+             scale_index < sizeof(scales) / sizeof(scales[0]);
+             ++scale_index) {
+            for (direction = -1; direction <= 1; direction += 2) {
+                int frames = 0;
+
+                scaleAdjustmentMM = scales[scale_index];
+                menuVars.yoffset = (int8_t)(
+                    (int)(scaleAdjustmentMM * 60.0f) * direction);
+                while (menuVars.yoffset != 0 && frames < 64) {
+                    menu_mainMenu(mainMdef);
+                    CHECK(menuVars.yoffset * direction >= 0);
+                    ++frames;
+                }
+                CHECK(frames > 0 && frames <= 15);
+            }
+        }
+        scaleAdjustmentMM = saved_scale;
+    }
 
     memset(&trace, 0, sizeof(trace));
     memset(&texture_trace, 0, sizeof(texture_trace));
@@ -5352,9 +5385,9 @@ static int test_trigger_dispatcher(void)
     CHECK(menu_handleMenuTriggers(0x7a) == 0);
     CHECK(game_getCombo(2, 7) == 0);
 
-    menuVars.itemSelect = 9;
+    menuVars.bitSwap[0] = 9;
     CHECK(menu_handleMenuTriggers(10) == 0);
-    CHECK(menuVars.itemSelect == 0);
+    CHECK(menuVars.bitSwap[0] == 0);
     CHECK(menuVars.menuMode[1] == 0x99);
     menuVars.menuModeSP = 0;
     GameStruct.gameMode = 0;
@@ -5362,17 +5395,19 @@ static int test_trigger_dispatcher(void)
     GameStruct.NumPlayers = 2;
     CHECK(menu_handleMenuTriggers(0x97) == 0);
     CHECK(GameStruct.NumPlayers == 1);
-    CHECK(GameStruct.gameMode == 6);
-    CHECK(GameStruct.inMenuFlag == 0);
-    CHECK(menuVars.menuModeSP == 0);
-    GameStruct.gameMode = 0;
-    GameStruct.inMenuFlag = 1;
+    CHECK(GameStruct.gameMode == 0);
+    CHECK(GameStruct.inMenuFlag == 1);
+    CHECK(menuVars.menuModeSP == 1);
+    CHECK(menuVars.menuMode[1] == 4);
+    menuVars.menuModeSP = 0;
     GameStruct.NumPlayers = 1;
     CHECK(menu_handleMenuTriggers(0x98) == 0);
     CHECK(GameStruct.NumPlayers == 2);
-    CHECK(GameStruct.gameMode == 6);
-    CHECK(GameStruct.inMenuFlag == 0);
-    CHECK(menuVars.menuModeSP == 0);
+    CHECK(GameStruct.gameMode == 0);
+    CHECK(GameStruct.inMenuFlag == 1);
+    CHECK(menuVars.menuModeSP == 1);
+    CHECK(menuVars.menuMode[1] == 4);
+    menuVars.menuModeSP = 0;
     trace.fallbackCalls = 0;
     CHECK(menu_handleMenuTriggers(0x3a) == 1);
     CHECK(menuVars.menuModeSP == 0);
@@ -7078,8 +7113,7 @@ static int test_score_mode_entry(void)
     GameStruct.CurrentLevel = 4;
     GameStruct.GameState = 4;
     GameStruct.gameMode = 7;
-    menuVars.pplayers[0] = 5;
-    menuVars.yflag = 1;
+    menuVars.titleArt = 5;
     memset(menuVars.mmSelect1, 0xff, sizeof(menuVars.mmSelect1));
     memset(menuVars.mmSelect2, 0xff, sizeof(menuVars.mmSelect2));
     memset(menuVars.frKeyBuff, 0xff, sizeof(menuVars.frKeyBuff));
@@ -7092,11 +7126,11 @@ static int test_score_mode_entry(void)
     CHECK((GameStruct.GameState & UINT32_C(0x02000000)) != 0);
     CHECK(GameStruct.inMenuFlag == 1);
     CHECK(GameStruct.gameMode == 1);
-    CHECK(menuVars.pplayers[0] == 0u);
+    CHECK(menuVars.titleArt == 0u);
     CHECK(menuVars.menuModeSP == 2u);
     CHECK(menuVars.menuMode[1] == 0x66u);
     CHECK(menuVars.menuMode[2] == 0x27u);
-    CHECK(menuVars.yflag == 0u);
+    CHECK(menuVars.titleDispEnable == 1u);
     CHECK(GameStruct.continueAble == 1);
     for (index = 0; index < 8; ++index) {
         CHECK(menuVars.mmSelect1[index] == 0u);
@@ -7302,7 +7336,8 @@ static int test_character_selection_foundations(void)
           gJediColorSpriteCanon[mace_model]);
 
     memset(menuVars.pselectMode, 0xa5, sizeof(menuVars.pselectMode));
-    menuVars.scoreDst = UINT32_C(0x12345678);
+    menuVars.bitSwap[0] = 1;
+    menuVars.bitSwap[1] = 1;
     menuVars.holdButtFlag = 1;
     menuVars.pSelect = 3;
     newMenu_playerSelectTypeP1 = 1;
@@ -7314,7 +7349,7 @@ static int test_character_selection_foundations(void)
     GameStruct.ModelSelect[0] = qui_gon_model;
     GameStruct.ModelSelect[1] = mace_model;
     menu_initPlayerSelect();
-    CHECK(menuVars.scoreDst == 0);
+    CHECK(menuVars.bitSwap[0] == 0 && menuVars.bitSwap[1] == 0);
     CHECK(menuVars.pselectMode[0].mode == 0);
     CHECK(((uint8_t *)&menuVars.pselectMode[0])[2] == 0xa5);
     CHECK(menuVars.pselectMode[1].mode == 0);
@@ -7322,14 +7357,15 @@ static int test_character_selection_foundations(void)
     CHECK(menuVars.holdButtFlag == 0 && menuVars.pSelect == 0);
     CHECK(menuVars.pplayers[0] == 0 && menuVars.pplayers[1] == 3);
     CHECK(menuVars.subplayers[0] == 0 && menuVars.subplayers[1] == 3);
-    CHECK(newMenu_playerSelectTypeP1 == 0);
-    CHECK(newMenu_currentModelSelectBaseP1 == obi_wan_model);
-    CHECK(newMenu_currentModelSelectNGPP1 == pilot_model);
-    CHECK(newMenu_playerSelectTypeP2 == 0);
-    CHECK(newMenu_currentModelSelectBaseP2 == qui_gon_model);
-    CHECK(newMenu_currentModelSelectNGPP2 == rifle_model);
-    CHECK(GameStruct.ModelSelect[0] == obi_wan_model);
-    CHECK(GameStruct.ModelSelect[1] == qui_gon_model);
+    /* The remembered characters survive (retail 0xCA650 leaves them). */
+    CHECK(newMenu_playerSelectTypeP1 == 1);
+    CHECK(newMenu_currentModelSelectBaseP1 == qui_gon_model);
+    CHECK(newMenu_currentModelSelectNGPP1 == thug_1_model);
+    CHECK(newMenu_playerSelectTypeP2 == 1);
+    CHECK(newMenu_currentModelSelectBaseP2 == mace_model);
+    CHECK(newMenu_currentModelSelectNGPP2 == thug_2_model);
+    CHECK(GameStruct.ModelSelect[0] == qui_gon_model);
+    CHECK(GameStruct.ModelSelect[1] == mace_model);
 
     GetCharacterByID(pilot_model)->Unlocked = 0;
     GetCharacterByID(battle_d_model)->Unlocked = 1;
@@ -7419,7 +7455,7 @@ static int test_p1_character_selection_state(void)
     menu_mainLoop();
     input_trace.pads[0] = 0;
     menu_mainLoop();
-    CHECK(GameStruct.CurrentLevel == 9);
+    CHECK(GameStruct.mNumContinues == 1000);
     CHECK(menuVars.menuModeSP == 3);
     CHECK(menuVars.menuMode[3] == 0x1a);
 
@@ -7533,6 +7569,13 @@ static int test_p2_character_selection_state(void)
     GameStruct.inMenuFlag = 1;
     menuVars.menuModeSP = 0;
     menuVars.menuMode[0] = 0x0e;
+    /* Player two has not joined: the selector does not start. */
+    p2Connected = 0;
+    menu_mainLoop();
+    CHECK(newMenu_state == 0);
+    CHECK(draw_trace.calls == 0);
+    CHECK(menuVars.menuModeSP == 0);
+    p2Connected = 1;
     menu_mainLoop();
     menu_mainLoop();
     input_trace.pads[0] = JPB_PAD_COMBO_SOUTH;
@@ -7542,7 +7585,7 @@ static int test_p2_character_selection_state(void)
     menu_mainLoop();
     input_trace.pads[1] = 0;
     menu_mainLoop();
-    CHECK(GameStruct.CurrentLevel == 9);
+    CHECK(GameStruct.mNumContinues == 1000);
     CHECK(menuVars.menuModeSP == 3);
     CHECK(menuVars.menuMode[3] == 0x1a);
     CHECK(draw_trace.calls >= 5);
@@ -7911,7 +7954,9 @@ static int test_variable_menu_render_and_input(void)
     menuVars.mmSelect1[0] = 0;
     jpb_TextSetDrawHook(capture_menu_text, &trace);
 
+    menuVars.mmItalics = 1; /* left set by the results screen */
     mmDraw(variable_menu);
+    CHECK(menuVars.mmItalics == 0);
     CHECK(trace.calls == 1);
     CHECK(jpb_utf16_compare(trace.text[0], L"> Music On <") == 0);
     CHECK(menuVars.mmSelectPtr == &variable_menu[7]);

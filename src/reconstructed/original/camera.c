@@ -534,6 +534,7 @@ int camera_SetCameraPos(int camera_type)
     int candidate_camera;
     int changed_camera = 0;
     int camera_accepted = 1;
+    int camera_blocked;
     int height_position_y;
     int selected0_active;
     int selected1_active;
@@ -577,16 +578,18 @@ int camera_SetCameraPos(int camera_type)
         target.vx = camera_scaled_average(position0->vx, position1->vx);
         target.vy = camera_scaled_average(position0->vy, position1->vy);
         target.vz = camera_scaled_average(position0->vz, position1->vz);
+        /* The dolly probe keeps this midpoint even in the street view. */
+        high_point = target;
         if (camera_type == 5) {
             if (selected0_active) {
-                gpWorld->location.vx = (int32_t)maPhysicsData[0].pos.vx;
-                gpWorld->location.vy = (int32_t)maPhysicsData[0].pos.vy;
-                gpWorld->location.vz = (int32_t)maPhysicsData[0].pos.vz;
+                gpWorld->location.vx = maPhysicsData[0].vpos.vx;
+                gpWorld->location.vy = maPhysicsData[0].vpos.vy;
+                gpWorld->location.vz = maPhysicsData[0].vpos.vz;
             }
             if (selected1_active) {
-                gpWorld->location.vx = (int32_t)maPhysicsData[1].pos.vx;
-                gpWorld->location.vy = (int32_t)maPhysicsData[1].pos.vy;
-                gpWorld->location.vz = (int32_t)maPhysicsData[1].pos.vz;
+                gpWorld->location.vx = maPhysicsData[1].vpos.vx;
+                gpWorld->location.vy = maPhysicsData[1].vpos.vy;
+                gpWorld->location.vz = maPhysicsData[1].vpos.vz;
             }
             target.vx = gpWorld->location.vx;
             target.vy = gpWorld->location.vy;
@@ -595,8 +598,11 @@ int camera_SetCameraPos(int camera_type)
     }
     target.pad = 0;
 
-    high_point = target;
-    if ((int)(int8_t)LevelSelect == 12) {
+    if (camera_type == 0) {
+        high_point = target;
+    }
+    high_point.pad = 0;
+    if (GameStruct.CurrentLevel == 12) {
         high_point.vx = gJarJarPos.vx;
         high_point.vy = gJarJarPos.vy;
         high_point.vz = gJarJarPos.vz;
@@ -735,16 +741,17 @@ int camera_SetCameraPos(int camera_type)
              ch_pad(UINT16_C(0x40)) != 0 &&
              ch_pad(UINT16_C(0x8000)) != 0 &&
              ch_pad(UINT16_C(0x200)) != 0);
-        if ((int)(int8_t)LevelSelect == 10 &&
+        /* This refusal keeps the old dolly but not the old location. */
+        camera_blocked = camera_accepted &&
+            GameStruct.CurrentLevel == 10 &&
             candidate_camera == 0x0f &&
             (maPhysicsData[0].pos.vy < 9600.0f ||
-             maPhysicsData[1].pos.vy < 9600.0f)) {
-            camera_accepted = 0;
-        }
+             maPhysicsData[1].pos.vy < 9600.0f);
         camera_selection_diagnostics.height = height;
         camera_selection_diagnostics.boxMask = box_mask;
         camera_selection_diagnostics.offscreen = offscreen;
-        camera_selection_diagnostics.accepted = camera_accepted;
+        camera_selection_diagnostics.accepted =
+            camera_accepted && !camera_blocked;
         memcpy(camera_selection_diagnostics.distances0,
                distances0, sizeof(distances0));
         memcpy(camera_selection_diagnostics.distances1,
@@ -756,9 +763,11 @@ int camera_SetCameraPos(int camera_type)
         camera_selection_diagnostics.testAngle.vy = test_camera.angle.vy;
         camera_selection_diagnostics.testAngle.vz = test_camera.angle.vz;
         if (camera_accepted) {
-            gpWorld->currentDolly =
-                camera_low_i16(candidate_camera);
-            changed_camera = 1;
+            if (!camera_blocked) {
+                gpWorld->currentDolly =
+                    camera_low_i16(candidate_camera);
+                changed_camera = 1;
+            }
         } else {
             target = old_location;
         }
@@ -999,7 +1008,7 @@ static int camera_StuffCamera(
     int32_t focus_x;
     int32_t focus_y;
     int32_t focus_z;
-    int level = (int)(int8_t)LevelSelect;
+    int level = GameStruct.CurrentLevel;
 
     player0 = gpWorld->player0;
     player1 = gpWorld->player1;
@@ -1008,7 +1017,7 @@ static int camera_StuffCamera(
     physics2 = camera_player_physics(player1);
     flags = dolly->flags;
     pitch = (int32_t)dolly->pitch + 0x1c;
-    yaw = (int32_t)dolly->yaw & 0x0fff;
+    yaw = (int32_t)dolly->yaw;
     mCameraAngleDest = -(int32_t)dolly->yaw;
 
     if (leading != 0) {

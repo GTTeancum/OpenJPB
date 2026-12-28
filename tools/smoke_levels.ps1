@@ -172,7 +172,7 @@ function Invoke-LevelSmokeAttempt {
         }
     }
     if ($RunMode -eq 'Headless') {
-        $arguments = @('--headless') + $arguments
+        $arguments = @('--headless', '--control-harness') + $arguments
     } else {
         $arguments = @('--hidden-window', '--control-harness') + $arguments
     }

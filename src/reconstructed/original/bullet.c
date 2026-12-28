@@ -311,7 +311,7 @@ int bullet_CallBack(Projectile *callback)
     if (result >= 0) {
         speed = (int)proj->pj_Dir.speed;
         bullet_spawn_effect(
-            (int)type->hitEffect, &proj->pj_Start, NULL);
+            (int)type->removeEffect, &proj->pj_Start, NULL);
         if ((type->flag & UINT16_C(0x80)) != 0 && speed > 0) {
             int dot =
                 flexmul((int)proj->pj_Dir.vz, (int)normal.vz) +
@@ -345,9 +345,9 @@ terminate_projectile:
         (void)sound_Play(
             &proj->pj_Start, 0, terminatedSound, 0);
         proj->pj_Flags |= UINT32_C(0x20);
-        if (owner != NULL && owner->playerRoot.objectID > 1) {
-            mask = bullet_owner_mask(owner);
-        }
+        mask = owner != NULL && owner->playerRoot.objectID > 1
+            ? bullet_owner_mask(owner)
+            : UINT32_C(3);
         trigger = 1;
     }
 

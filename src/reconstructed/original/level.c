@@ -622,10 +622,10 @@ static void jpb_core_draw_columns(void)
 
         fx_screenGlow(&outer0, &outer1, 0x10, UINT32_C(0xc07f7f7f));
         fx_screenGlow(&outer0, &outer1, 0x60, UINT32_C(0xc04f0028));
-        outer0.vx -= 0xc0;
         outer0.vy -= 0xc0;
-        outer1.vx -= 0xc0;
+        outer0.vz -= 0xc0;
         outer1.vy -= 0xc0;
+        outer1.vz -= 0xc0;
         if (index != 2) {
             fx_screenGlow(
                 &outer0,
@@ -802,9 +802,12 @@ static void jpb_core_draw_maze(void)
 
     mazeTransition += flexmul12(mazeVelocity, gGlobalFrameRate);
     if (mazeTransition > 0x1000 || mazeTransition < 0) {
-        ++currentmaze;
-        if (currentmaze > 5) {
-            currentmaze = GameStruct.difficulty != 0 ? 5 : 0;
+        /* A backwards step already moved currentmaze when it started. */
+        if (mazeTransition > 0x1000) {
+            ++currentmaze;
+            if (currentmaze > 5) {
+                currentmaze = GameStruct.difficulty != 0 ? 5 : 0;
+            }
         }
         mazeTransition = 0;
         mazeVelocity = 0;
@@ -1233,7 +1236,7 @@ int corefloorglow(uint32_t *color, int position)
     zpush = 0x20;
     fx_screenGlow(
         &p0, &p1, 0x40, UINT32_C(0xc06f5f4f));
-
+    return 0;
 }
 
 /* 0xB8460, 585 bytes, global, 5 named locals
@@ -1720,7 +1723,7 @@ void level_CountDown(int time, int kill, int score)
                 3.0f,
                 2,
                 allText[435]);
-            if ((uint8_t)LevelSelect == 14) {
+            if ((uint8_t)GameStruct.CurrentLevel == 14) {
                 secretBits |= UINT32_C(0x100);
             }
             return;
@@ -1750,6 +1753,7 @@ void level_CountDown(int time, int kill, int score)
         (void)game_gSetGameFlags(UINT32_C(0x40));
         gCheckPoint = 0;
         reStartScore[0] = 0;
+        reStartScore[1] = 0;
     } else {
         return;
     }
@@ -1869,6 +1873,7 @@ void level_Hangar(void)
                 (void)game_gSetGameFlags(UINT32_C(0x40));
                 gCheckPoint = 0;
                 reStartScore[0] = 0;
+                reStartScore[1] = 0;
                 return;
             }
             abGlobalBits[0] |= UINT8_C(2);

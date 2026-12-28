@@ -4070,6 +4070,77 @@ int jpb_GameRuntimeInitWithAssets(
         runtime, jpx_path, cad_path, bmd_path, 0);
 }
 
+/* The retail process builds each level around one GameStruct that lives for
+ * the whole session; only New Game and a saveless Training start run
+ * newGameGameInit. jpb_GameRuntimeInit* starts from a cleared GameStruct, so
+ * a host that moves an existing session into a level carries its progress. */
+static struct {
+    int carried;
+    gamestruct game;
+    uint32_t secretBits;
+    uint8_t globalBits[sizeof(abGlobalBits)];
+    uint8_t upgrades[sizeof(jediUpgrades)];
+} game_runtime_campaign;
+
+/* The session defaults of game_gPlayTheGame and game_initVar(0), which the
+ * hosts do not run: they apply between menu_mainInitMenu and the save load. */
+void jpb_GameRuntimeBeginSession(void)
+{
+    GameStruct.difficulty = 1;
+    GameStruct.maxdraw = 0x20;
+    GameStruct.AIDamage = 8;
+    GameStruct.JediDamage = 8;
+    GameStruct.HTHRate = 8;
+    GameStruct.RangedRate = 8;
+    GameStruct.BlockRate = 8;
+    GameStruct.ComboLevel = 0;
+    GameStruct.ForceLevel = 8;
+    GameStruct.mNumContinues = 1000;
+    game_initEnergy();
+}
+
+void jpb_GameRuntimeCarryCampaign(void)
+{
+    game_runtime_campaign.game = GameStruct;
+    game_runtime_campaign.secretBits = secretBits;
+    memcpy(game_runtime_campaign.globalBits, abGlobalBits,
+           sizeof(abGlobalBits));
+    memcpy(game_runtime_campaign.upgrades, jediUpgrades,
+           sizeof(jediUpgrades));
+    game_runtime_campaign.carried = 1;
+}
+
+static void game_runtime_restore_campaign(void)
+{
+    const gamestruct *from = &game_runtime_campaign.game;
+
+    if (!game_runtime_campaign.carried) {
+        return;
+    }
+    game_runtime_campaign.carried = 0;
+#define JPB_CARRY(field) \
+    memcpy(&GameStruct.field, &from->field, sizeof(GameStruct.field))
+    JPB_CARRY(maxEnergyLevels);
+    JPB_CARRY(maxEnergyLineLength);
+    JPB_CARRY(maxForceLevels);
+    JPB_CARRY(maxForceLineLength);
+    JPB_CARRY(mNumContinues);
+    JPB_CARRY(ContinuesUsed);
+    JPB_CARRY(aCharacterData);
+    JPB_CARRY(jediComboMask);
+    JPB_CARRY(jediLevelPlayed);
+    JPB_CARRY(jediScorePerLevel);
+    JPB_CARRY(checkpoint);
+    JPB_CARRY(continueAble);
+    JPB_CARRY(gameCompleted);
+#undef JPB_CARRY
+    secretBits = game_runtime_campaign.secretBits;
+    memcpy(abGlobalBits, game_runtime_campaign.globalBits,
+           sizeof(abGlobalBits));
+    memcpy(jediUpgrades, game_runtime_campaign.upgrades,
+           sizeof(jediUpgrades));
+}
+
 int jpb_GameRuntimeInitWithPlayerAssets(
     JPBGameRuntime *runtime,
     const char *jpx_path,
@@ -4558,6 +4629,7 @@ int jpb_GameRuntimeInitWithPlayerAssets(
     menuVars.pplayers[0] = 0;
     menu_setPlayer(0, (unsigned)player_model_id);
     jedi_InitLives();
+    game_runtime_restore_campaign();
     GameStruct.CurrentLevel =
         (uint8_t)(level_index == JPB_LEVEL_INDEX_NONE
                       ? 0
@@ -5982,10 +6054,6 @@ static void game_runtime_observe_enemy_created(
     actor->aiLevel = (int16_t)enemy->aiLevel;
     actor->authoredMotionReady = 1;
     actor->actorRoot.objectID = object_id;
-    if (actor->physics != NULL) {
-        actor->physics->airGround =
-            actor->physics->validairground;
-    }
 
     actor->initialEnergy =
         GameStruct.aCharacterData[object_id].Energy;
@@ -6567,6 +6635,19 @@ int jpb_GameRuntimeRenderLoadScreen(
     OptionStruct.ScreenHeight = (uint32_t)framebuffer->height;
     scaleAdjustment = getScaleAdjustment();
     scaleAdjustmentMM = getScaleAdjustmentMM();
+#if defined(JPB_XBOX)
+    if (runtime->titleScreenDrawRenderHook != NULL &&
+        runtime->titleTextDrawRenderHook != NULL) {
+        /* As jpb_GameRuntimeTitleFrame: the GPU hooks clear and draw every
+         * panel and label in the recovered order; the canvas is not CPU
+         * memory. */
+        if (!game_runtime_flush_ordered_title_draws(
+                runtime, framebuffer, 1)) {
+            result = JPB_GAME_RUNTIME_RENDER_FAILED;
+        }
+    } else
+#endif
+    {
     game_runtime_clear_framebuffer(
         framebuffer, UINT32_C(0xff000000));
     if (runtime->titleScreenDrawRenderHook != NULL) {
@@ -6582,6 +6663,7 @@ int jpb_GameRuntimeRenderLoadScreen(
     } else {
         (void)game_runtime_flush_ordered_title_draws(runtime, framebuffer, 0);
     }
+    }
     if ((runtime->screenDrawCount == 0 &&
          runtime->textDrawCount == 0) ||
         runtime->screenDrawDroppedCount != 0 ||
@@ -6590,6 +6672,11 @@ int jpb_GameRuntimeRenderLoadScreen(
     }
     game_runtime_reset_load_screen_draws(runtime);
     return result;
+}
+
+void jpb_GameRuntimeDiscardCapturedDraws(JPBGameRuntime *runtime)
+{
+    game_runtime_reset_load_screen_draws(runtime);
 }
 
 void jpb_GameRuntimeUseUiTextureCache(JPBGameRuntime *runtime)

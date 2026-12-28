@@ -75,10 +75,20 @@ def boot(level, spawn, placement):
     (ACTIVE / 'xbox-start-level.txt').write_text(level)
     (ACTIVE / 'xbox-boss.txt').write_text(f'{spawn[0]} {spawn[1]} {spawn[2]} {placement}\n')
     subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                    str(REPO / 'xbox/tools/boot_xemu.ps1'), '-GdbPort', '9248'],
+                    str(REPO / 'xbox/tools/boot_xemu.ps1')],
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, check=True)
     time.sleep(15)  # XEMU boots the BIOS before the guest map is readable.
+
+
+def dismiss_briefing(out):
+    """Smoke frames also count behind the level briefing, so press A until
+    GameState drops its paused flag."""
+    for _ in range(20):
+        if not words(out, 'jpb_XboxGameDebug', 8)[3] & 0x02000000:
+            return
+        pad(out, 'press A 4', 'wait 20')
+    raise RuntimeError('level briefing was not dismissed')
 
 
 def stick_toward(player, boss, camera):
@@ -103,8 +113,9 @@ for name, level, spawn, placement in chosen:
         boot(level, spawn, placement)
         pad(out, 'until jpb_XboxSessionStats >= 1 120',
             'pressuntil A jpb_XboxStartupPhase == 8 240',
-            # Dismiss the level briefing; gameplay frames start after it.
-            'pressuntil A jpb_XboxSmokeFrame >= 120 90', 'shot spawn')
+            'pressuntil A jpb_XboxSmokeFrame >= 120 90')
+        dismiss_briefing(out)
+        pad(out, 'shot spawn')
         state = words(out, 'jpb_XboxBossTest', 8, signed=True)
         record['fixture'] = state[0]
         record['bossEnergyStart'] = state[2]

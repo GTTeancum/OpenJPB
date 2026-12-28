@@ -199,7 +199,7 @@ static int test_registry_and_accessors(void)
     CHECK(node.v3Translation.vy == -1);
     CHECK(node.v3Translation.vz == INT16_MIN);
     coll_SetNodeZBufferOffset(2, 5, 0x1ffff);
-    CHECK(node.ZBufferOffset == -1);
+    CHECK(node.zPushMod == -1);
     old_coll_ZeroNodeTranslation(2, 5);
     CHECK(node.v3Translation.vx == 0);
     CHECK(node.v3Translation.vy == -1);
@@ -369,6 +369,9 @@ static int test_projectile_collision(void)
     proj.pj_Start.vx = 106;
     proj.pj_Start.vy = 194;
     proj.pj_Start.vz = 304;
+    proj.pj_Dir.vx = 11;
+    proj.pj_Dir.vy = -22;
+    proj.pj_Dir.vz = 33;
 
     coll_ResetCollisionSystem();
     coll_gRegisterNode(target.playernum, &node0);
@@ -378,11 +381,15 @@ static int test_projectile_collision(void)
     CHECK(target.hitLocation.vx == 103);
     CHECK(target.hitLocation.vy == 197);
     CHECK(target.hitLocation.vz == 302);
-    CHECK(target.hitMotion == &hit_motion);
+    /* Retail hands over the bolt's direction, not a hit motion. */
+    CHECK(memcmp(
+              &target.hitVelocity,
+              &proj.pj_Dir,
+              sizeof(target.hitVelocity)) == 0);
+    CHECK(target.hitMotion == NULL);
     CHECK((node0.flags & UINT32_C(0x20000)) != 0);
 
     node0.flags = 0;
-    target.hitMotion = NULL;
     proj.pj_Start.vx = 111;
     CHECK(coll_CheckProjectileCollision(&proj) == 0);
     CHECK(target.hitMotion == NULL);
@@ -743,7 +750,7 @@ static int test_fed_environment_model_settings(void)
         CHECK(physics.height == cases[index].height);
         CHECK(model.flags == cases[index].modelFlags);
         CHECK(root.flags == cases[index].rootFlags);
-        CHECK(root.ZBufferOffset ==
+        CHECK(root.zPushMod ==
               cases[index].zBufferOffset);
         CHECK(player.pMainCallBack == funcArray[33]);
         if (cases[index].nodeCount == 0) {
@@ -910,7 +917,7 @@ static int test_all_ai_init_player_profiles(void)
         CHECK(player.pFlags == cases[index].playerFlags);
         CHECK(physics.flags == cases[index].physicsFlags);
         CHECK(root.flags == cases[index].rootFlags);
-        CHECK(root.ZBufferOffset == cases[index].zBufferOffset);
+        CHECK(root.zPushMod == cases[index].zBufferOffset);
         CHECK(player.paCombos != NULL);
         CHECK(hash_bytes(
                   player.paCombos,

@@ -223,6 +223,17 @@ void enemy_Radar(void);
  */
 JPBEnemyOpcodeParseResult jpb_enemy_ProcessActiveFrame(
     uint16_t *unsupported_opcode);
+/* The last script instruction the port declined to run. A declined
+ * instruction repeats every frame, so its script never advances. */
+typedef struct JPBEnemyScriptRefusal {
+    unsigned count;
+    int result;
+    int enemyID;
+    int aiNum;
+    int step;
+    int opcode;
+} JPBEnemyScriptRefusal;
+extern JPBEnemyScriptRefusal jpb_enemy_last_refusal;
 JPBEnemyOpcodeParseResult jpb_enemy_LastFrameResult(
     uint16_t *unsupported_opcode);
 

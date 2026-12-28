@@ -7,9 +7,11 @@
 // SPDX-FileCopyrightText: 2017-2020 Jannik Vogel
 // SPDX-FileCopyrightText: 2020-2021 Stefan Schmidt
 
-// Modified for OpenJPB: analog PCM output only. XEMU 0.8.136 implements
-// analog AC97 DMA but never drains SO_INDEX (digital output). Polling CIV on
-// a dedicated thread keeps SDL supplied without relying on coalesced IRQs.
+// Modified for OpenJPB: completions are polled from the analog engine's CIV
+// on a dedicated thread instead of the IRQ/DPC pair. XEMU 0.8.136 implements
+// analog AC97 DMA but never drains SO_INDEX (digital output), so the stock
+// driver's wait for both engines starved it. S/PDIF is still fed the same
+// buffers in lockstep, as stock nxdk does; only analog is polled.
 // Keep this replacement local to the Xbox target.
 // Derived from nxdk fb5a9a7a58a431e8d70a9e7da87898059df376c0,
 // lib/hal/audio.c, retaining its MIT attribution (licenses/nxdk-audio-MIT.txt).
@@ -42,6 +44,10 @@
 static volatile LONG analogBufferCount;
 volatile LONG recoveredHalts; /* read by tools via the map */
 volatile LONG recoveredBuffers;
+/* Read by tools via the map: the analog engine's own queue length
+   ((LVI-CIV)&31)+1 while running, its maximum, and polls where the engine
+   held more descriptors than our count (should stay 0). */
+volatile LONG jpb_XboxAc97Depth, jpb_XboxAc97DepthMax, jpb_XboxAc97DepthOver; volatile LONG jpb_XboxAc97Submitted, jpb_XboxAc97Completed;
 static unsigned nextCompletion;
 
 // global reference to the ac97 device
@@ -144,7 +150,7 @@ void XAudioPlay(void)
 	AC97_DEVICE *pac97device = &ac97Device;
 	volatile unsigned char *pb = (unsigned char *)pac97device->mmio;
 	pb[0x11B] = 0x01; // PCM out - run; completions are polled from CIV
-	pb[0x17B] = 0; // digital output disabled
+	pb[0x17B] = 0x01; // S/PDIF out - run, same buffers in lockstep
 }
 
 // tell the chip it is paused.
@@ -153,7 +159,7 @@ void XAudioPause(void)
 	AC97_DEVICE *pac97device = &ac97Device;
 	volatile unsigned char *pb = (unsigned char *)pac97device->mmio;
 	pb[0x11B] = 0x00; // PCM out - stopped
-	pb[0x17B] = 0; // digital output disabled
+	pb[0x17B] = 0; // S/PDIF out - stopped
 }
 
 // This is the function you should call when you want to give the
@@ -177,7 +183,13 @@ void XAudioProvideSamples(unsigned char *buffer, unsigned short bufferLength, in
 	pac97device->pcmOutDescriptor[pac97device->nextDescriptor].bufferLengthInSamples = wordCount;
 	pac97device->pcmOutDescriptor[pac97device->nextDescriptor].bufferControl         = bufferControl;
 	InterlockedIncrement(&analogBufferCount);
+	InterlockedIncrement(&jpb_XboxAc97Submitted);
 	pb[0x115] = pac97device->nextDescriptor; // publish after accounting
+
+	pac97device->pcmSpdifDescriptor[pac97device->nextDescriptor].bufferStartAddress    = address;
+	pac97device->pcmSpdifDescriptor[pac97device->nextDescriptor].bufferLengthInSamples = wordCount;
+	pac97device->pcmSpdifDescriptor[pac97device->nextDescriptor].bufferControl         = bufferControl;
+	pb[0x175] = pac97device->nextDescriptor; // S/PDIF last valid descriptor
 
 	// increment to the next buffer descriptor (rolling around to 0 once you get to 31)
 	pac97device->nextDescriptor = (pac97device->nextDescriptor + 1) % 32;
@@ -186,8 +198,37 @@ void XAudioProvideSamples(unsigned char *buffer, unsigned short bufferLength, in
 // XEMU can halt at the last descriptor without delivering every completion
 // interrupt. Reclaim only when the analog engine is definitively halted;
 // otherwise SDL's small buffer pool eventually exhausts and audio goes silent.
+/* Buffers kept queued, and the most the driver's pool allows. A burst of
+   halts means the engine takes data faster than the queue can hold it, so
+   the queue grows; a lone halt (a stalled load) changes nothing. */
+volatile LONG jpb_XboxAc97QueueBuffers;
+static LONG queueMost;
+static unsigned haltWindowStart, haltsInWindow;
+void jpb_XboxAudioSetQueue(int buffers, int most)
+{
+	jpb_XboxAc97QueueBuffers = buffers;
+	queueMost = most;
+	haltsInWindow = 0;
+}
+static LONG queue_growth(unsigned now)
+{
+	if (haltsInWindow == 0 || now - haltWindowStart > 1000000u) {
+		haltWindowStart = now;
+		haltsInWindow = 0;
+	}
+	if (++haltsInWindow < 6) return 0;
+	haltsInWindow = 0;
+	LONG extra = queueMost - jpb_XboxAc97QueueBuffers;
+	if (extra > 4) extra = 4;
+	if (extra > 0) jpb_XboxAc97QueueBuffers += extra;
+	return extra > 0 ? extra : 0;
+}
+extern unsigned jpb_XboxMicroseconds(void);
+extern void jpb_XboxSfxTimingStamp(unsigned completed, unsigned now);
+extern void jpb_XboxGpuPollScanout(unsigned now);
 void jpb_XboxAudioService(void)
 {
+	jpb_XboxGpuPollScanout(jpb_XboxMicroseconds());
 	AC97_DEVICE *device = &ac97Device;
 	volatile unsigned char *regs = (unsigned char *)device->mmio;
 	if (!device->callback) return;
@@ -195,14 +236,24 @@ void jpb_XboxAudioService(void)
 	if (pending <= 0) return;
 	unsigned civ = regs[0x114] & 31;
 	bool halted = (regs[0x116] & 1) != 0;
+	if (!halted) {
+		LONG depth = (LONG)(((regs[0x115] & 31) - civ) & 31) + 1;
+		LONG queued = analogBufferCount; /* after LVI: an upper bound */
+		jpb_XboxAc97Depth = depth;
+		if (depth > jpb_XboxAc97DepthMax) jpb_XboxAc97DepthMax = depth;
+		if (depth > queued) InterlockedIncrement(&jpb_XboxAc97DepthOver);
+	}
 	LONG count = halted ? pending : (LONG)((civ - nextCompletion) & 31);
 	if (count > pending) count = pending;
 	if (count <= 0) return;
 	nextCompletion = (nextCompletion + count) & 31;
 	InterlockedExchangeAdd(&analogBufferCount, -count);
+	InterlockedExchangeAdd(&jpb_XboxAc97Completed, count);
+	jpb_XboxSfxTimingStamp((unsigned)jpb_XboxAc97Completed, jpb_XboxMicroseconds());
 	if (halted) {
 		InterlockedIncrement(&recoveredHalts);
 		InterlockedExchangeAdd(&recoveredBuffers, count);
+		count += queue_growth(jpb_XboxMicroseconds()); /* extra free buffers */
 	}
 	while (count-- > 0)
 		device->callback((void *)device, device->callbackData);

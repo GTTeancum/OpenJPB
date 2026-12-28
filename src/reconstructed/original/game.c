@@ -263,6 +263,7 @@ void ApplySaveGameData(void)
             (SaveGameStruct.unlockedExtraCharacters &
              (UINT16_C(1) << index)) != 0;
     }
+    GameStruct.screenShotFlag = OptionStruct.overlayMode == 0 ? 2 : 0;
 }
 
 /* 0xA6010, 74 bytes, global, 0 named locals

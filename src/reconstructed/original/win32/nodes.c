@@ -489,14 +489,14 @@ void render_RenderNode(Mnode *pNode)
         &sr->mm3TempPSXMatrix);
 
     pNode->v3Velocity.vx = (int16_t)(
-        (int32_t)sr->mm3MatrixArray[sr->mMatrixLevel].t[0] -
-        pNode->v3RotCenter.vx);
+        (int32_t)(sr->mm3MatrixArray[sr->mMatrixLevel].t[0] -
+        (float)pNode->v3RotCenter.vx));
     pNode->v3Velocity.vy = (int16_t)(
-        (int32_t)sr->mm3MatrixArray[sr->mMatrixLevel].t[1] -
-        pNode->v3RotCenter.vy);
+        (int32_t)(sr->mm3MatrixArray[sr->mMatrixLevel].t[1] -
+        (float)pNode->v3RotCenter.vy));
     pNode->v3Velocity.vz = (int16_t)(
-        (int32_t)sr->mm3MatrixArray[sr->mMatrixLevel].t[2] -
-        pNode->v3RotCenter.vz);
+        (int32_t)(sr->mm3MatrixArray[sr->mMatrixLevel].t[2] -
+        (float)pNode->v3RotCenter.vz));
     pNode->v3RotCenter.vx =
         (int32_t)sr->mm3MatrixArray[sr->mMatrixLevel].t[0];
     pNode->v3RotCenter.vy =

@@ -31,6 +31,7 @@
 #include "jpb/brainutl.h"
 
 #include "jpb/achievement.h"
+#include "jpb/brain.h"
 #include "jpb/animctrl.h"
 #include "jpb/camera.h"
 #include "jpb/collision.h"
@@ -662,10 +663,10 @@ uint32_t brainutl_ElapsedTime(
     uint32_t time, uint32_t duration)
 {
     if (time != 0 &&
-        duration >= (uint32_t)totalframes - time) {
+        duration >= gGlobalTimer - time) {
         return 0;
     }
-    return (uint32_t)totalframes;
+    return gGlobalTimer;
 }
 
 /* 0x212D0, 30 bytes, global, 3 named locals
@@ -746,7 +747,7 @@ void brainutl_Land(playerObject *player)
 
     if (player->playerID != 9 &&
         player->playerID != 43 &&
-        p->airTime >= 0x16800) {
+        p->realAirTime >= 0x16800) {
         (void)game_gModEnergy(player->playernum, -255);
         if (player->playernum == 0) {
             achievement_complete(3);
@@ -758,6 +759,7 @@ void brainutl_Land(playerObject *player)
         }
     }
     p->airTime = 0;
+    p->realAirTime = 0;
 
     if (player->playerID == 9 ||
         player->playerID == 43 ||

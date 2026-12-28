@@ -218,7 +218,7 @@ int ai_DefendCheck(playerObject *player)
                     : rand() % divisor;
             if (roll < (int)threshold) {
                 player->pFlags |= UINT32_C(0x20);
-                enemy->counter[2] = 3;
+                enemy->counter[4] = 3;
                 return 1;
             }
         }
@@ -606,7 +606,7 @@ void ai_RangedAttack(
     int move = vars[3].si;
 
     ai_SetTarget(player, vars[2].si);
-    if ((player->target->pFlags &
+    if ((player->target->forceFlags &
          UINT32_C(0x80)) != 0) {
         (void)animctrl_MotionLockLevel(
             &player->playerRoot,
@@ -1129,7 +1129,7 @@ int ai_WalkToPoint(
                 &player->paMotions[motion]) != 0) {
             player->pFlags &=
                 ~UINT32_C(0x400000);
-            player->hitMask = 0;
+            player->hitDelay = 0;
         }
     }
     return 1;
@@ -1157,7 +1157,7 @@ int ai_WalkWayPoints(
     }
 
     player->pFlags &= ~UINT32_C(0x20);
-    if (LevelSelect == 15 &&
+    if (GameStruct.CurrentLevel == 15 &&
         pEnemy->enemyID == 0x5f) {
         pPlace->wayPoints[
             pEnemy->lastWayPoint].loc.vz = 6000;
@@ -1210,7 +1210,7 @@ int ai_WalkWayPoints(
                         &player->paMotions[idle]) != 0) {
                     player->pFlags &=
                         ~UINT32_C(0x400000);
-                    player->hitMask = 0;
+                    player->hitDelay = 0;
                 }
             } else if (next >= pPlace->nWaypnt) {
                 pEnemy->lastWayPoint = 1;

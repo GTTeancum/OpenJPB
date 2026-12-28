@@ -239,7 +239,8 @@ static int test_callback_character_collision(void)
     CHECK(target->hitNumber == 1);
     CHECK(target->projectile == &types[2]);
     CHECK(target->whohitme == owner);
-    CHECK(target->hitMotion == &motion);
+    CHECK(memcmp(&target->hitVelocity, &proj->pj_Dir,
+                 sizeof(target->hitVelocity)) == 0);
     CHECK(target->hitLocation.vx == 116);
     CHECK(target->hitLocation.vy == 200);
     CHECK(target->hitLocation.vz == 300);
@@ -331,6 +332,7 @@ static int test_callback_world_bounce(void)
 
     types[2].flag = UINT16_C(0x80);
     types[2].hitEffect = -1;
+    types[2].removeEffect = -1;
     projectile.pj_Start.vy = 10;
     projectile.pj_Dir.vy = -4096;
     owner.playerRoot.objectID = 2;
@@ -1045,8 +1047,8 @@ static int test_jedi_weapon_callbacks(void)
     memset(&muzzle, 0, sizeof(muzzle));
     memset(&aim, 0, sizeof(aim));
     bullet_InitProjectilePool();
-    player.playerID = 0;
-    player.currentMotion = 1;
+    player.playerID = 1;
+    player.currentMotion = 0;
     template_data.Fframe = 0;
     animation.animFrameIndex = 8 * JPB_FIXED_ONE;
     GameStruct.aCharacterData[0].MaxForce = 255;
@@ -1162,7 +1164,7 @@ static int test_jedi_weapon_callbacks(void)
     CHECK(sound_position == &aim.v3RotCenter);
     CHECK(strcmp(sound_name, "bodyfal1") == 0);
 
-    GameStruct.aCharacterData[0].Energy = 0;
+    GameStruct.aCharacterData[0].Items = 0;
     physics.vpos.vx = 190;
     physics.vpos.vy = 290;
     physics.vpos.vz = 390;
@@ -1171,7 +1173,7 @@ static int test_jedi_weapon_callbacks(void)
     memset(sound_name, 0, sizeof(sound_name));
 
     CHECK(force_TossCallBack(NULL, &player) == 1);
-    CHECK(GameStruct.aCharacterData[0].Items == 1);
+    CHECK(GameStruct.aCharacterData[0].Items == 0);
     CHECK(sound_calls == 0);
 
     meminit();
@@ -1196,7 +1198,7 @@ static int test_jedi_weapon_callbacks(void)
 
     CHECK(force_TossGrenadeCallBack(
               NULL, &player) == 1);
-    CHECK(GameStruct.aCharacterData[0].Items == 1);
+    CHECK(GameStruct.aCharacterData[0].Items == 0);
     CHECK(sound_calls == 1);
     CHECK(sound_position == &aim.v3RotCenter);
     CHECK(strcmp(sound_name, "grenade") == 0);

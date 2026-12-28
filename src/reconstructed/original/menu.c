@@ -2827,6 +2827,13 @@ void menu_drawLevelSelectScreen(unsigned interactive)
         fontSpec[409 + level].clut,
         116.0f, 92.0f, 960.0f, 354.5f, 0, 8,
         preview_color, 0.5f);
+    if (menuVars.artload != 0) {
+        if (menuVars.artloadPos < 0) {
+            menuVars.artloadPos = (int16_t)(menuVars.artloadPos + 16);
+        }
+    } else if (menuVars.artloadPos > -256) {
+        menuVars.artloadPos = (int16_t)(menuVars.artloadPos - 16);
+    }
     menu_drawSelectBox();
     menu_drawSelectors();
     menu_drawLevelSelectPromptGlyphs();
@@ -4177,7 +4184,7 @@ void menu_enterScoreMode(unsigned mode)
     GameStruct.GameState |= UINT32_C(0x02000000);
     memset(menuVars.mmSelect1, 0, sizeof(menuVars.mmSelect1));
     memset(menuVars.mmSelect2, 0, sizeof(menuVars.mmSelect2));
-    menuVars.pplayers[0] = 0;
+    menuVars.titleArt = 0;
     GameStruct.inMenuFlag = 1;
     current_level = GameStruct.CurrentLevel;
 
@@ -4519,8 +4526,9 @@ void menu_initLevelSelectScreen(void)
     menuVars.bgHeight = (uint16_t)OptionStruct.ScreenHeight;
     menuVars.mloadShift = 0;
     menuVars.titleDispEnable = 1;
+    menuVars.mmvTriggers[0] = 1;
     LevelSelect = 1;
-    menuVars.dstSelector = 0;
+    menuVars.pSelect = 0;
     menuVars.selbox.y = 0x86;
     menuVars.selbox.w = 0x78;
     menuVars.selbox.h = 2;
@@ -4551,7 +4559,7 @@ void menu_initLevelSelectScreen(void)
     for (player = 0;
          player < (unsigned)(uint8_t)GameStruct.NumPlayers;
          ++player) {
-        if (menuVars.pselectMode[player].mode == 0) {
+        if (menuVars.bitSwap[player] == 0) {
             continue;
         }
         if (GameStruct.ModelSelect[player] == 0) {
@@ -4629,7 +4637,6 @@ void menu_initNewMenu(void)
     menuVars.pad[0] = 0;
     menuVars.pad[1] = 0;
     menuVars.itemSelect = 0;
-    menuVars.vramx = 0;
     menuVars.yoffset = 0;
     menuVars.pSelect = 0;
     menuVars.mmColorSelect = 11;
@@ -4664,6 +4671,7 @@ void menu_initNewMenu(void)
             }
         }
         menuVars.subplayers[1] = menuVars.pplayers[1];
+        GameStruct.ContinuesUsed = 0;
         GameStruct.gameMode = 0;
         menuVars.menuMode[0] = 0;
         menuVars.menuMode[4] = 0;
@@ -4683,10 +4691,19 @@ void menu_initNewMenu(void)
         }
         break;
     }
+    case 1:
+        menuVars.fcount = 0;
+        break;
     case 4:
     case 5:
         GameStruct.CurrentLevel = 0;
         menu_pushMenu(0x0e);
+        break;
+    case 7:
+        if (OptionStruct.Music != 0) {
+            stopXA();
+            playXA(1, (int)OptionStruct.musicVolume * 2, 1);
+        }
         break;
     case 0x0b:
         if (menuVars.titleArt == 0) {
@@ -4712,7 +4729,20 @@ void menu_initNewMenu(void)
         savedNumPlayer = GameStruct.NumPlayers;
         GameStruct.NumPlayers = (char)tempPlayersVs;
         break;
+    case 0x0f:
+    case 0x15:
+    case 0x25:
+    case 0x28:
+    case 0x2a:
+    case 0x2b:
+    case 0x2c:
+    case 0x2d:
+    case 0x2e:
+    case 0x2f:
+        menuVars.titleDispEnable = 0;
+        break;
     case 0x10:
+    case 0x12:
         if (OptionStruct.musicVolume > 74u) {
             OptionStruct.musicVolume = 75;
         }
@@ -4725,16 +4755,65 @@ void menu_initNewMenu(void)
     case 0x13:
         menu_initCredits();
         break;
+    case 0x14:
+        menuVars.tempLevmod = (uint8_t)LevelSelect;
+        menuVars.ultimate = (uint8_t)((GameStruct.GameState >> 26) & 1u);
+        menuVars.pauseMenu = 0;
+        menuVars.titleDispEnable = 0;
+        break;
     case 0x1a:
-        menu_scanAllLevels();
+        jedi_InitLives();
         menu_initLevelSelectScreen();
+        if (OptionStruct.Music != 0) {
+            stopXA();
+            playXA(1, (int)OptionStruct.musicVolume * 2, 1);
+        }
         break;
     case 0x1b:
         menuVars.scoreScore = 0;
         break;
+    case 0x1e:
+        menuVars.loadSaveMode = 0;
+        menu_pushMenu(0x66);
+        if (LevelSelect == 14 || LevelSelect == 23) {
+            menu_pushMenu(0);
+        }
+        menu_pushMenu(0x1e);
+        break;
     case 0x27:
-        menuVars.yflag = 0;
+        menuVars.titleDispEnable = 0;
         menu_initScoreScreen();
+        break;
+    case 0x29:
+        genComboStrings(menuVars.jediDebugCombo);
+        menuVars.titleDispEnable = 0;
+        break;
+    case 0x31:
+        menuVars.vramx = 0x200;
+        menuVars.vramy = 0;
+        menuVars.titleDispEnable = 0;
+        break;
+    case 0x66:
+        ClearWindow();
+        if (GameStruct.CurrentLevel == 8) {
+            GameStruct.gameMode = 3;
+            break;
+        }
+        if (GameStruct.CurrentLevel != 11) {
+            menuVars.artloadPos = -256;
+            menuVars.artload = 0;
+            break;
+        }
+        /* The final battle advances to 11: ending film, credits, and on the
+         * first completion the New Game+ notice, above the title menu. */
+        menu_triggerMovie(7);
+        menuVars.movieSelect = 7;
+        menu_pushMenu(0);
+        if (GameStruct.gameCompleted == 0) {
+            menu_pushMenu(0x9e);
+        }
+        menu_initCredits();
+        menu_pushMenu(0x13);
         break;
     case 0x90:
         if (GameStruct.continueAble == 0) {
@@ -4782,7 +4861,8 @@ void menu_initNewMenu(void)
  */
 void menu_initPlayerSelect(void)
 {
-    menuVars.scoreDst = 0;
+    menuVars.bitSwap[0] = 0;
+    menuVars.bitSwap[1] = 0;
     menuVars.pselectMode[0].mode = 0;
     menuVars.pselectMode[1].mode = 0;
     menuVars.holdButtFlag = 0;
@@ -4791,14 +4871,6 @@ void menu_initPlayerSelect(void)
     menuVars.pplayers[1] = 3;
     menuVars.subplayers[0] = 0;
     menuVars.subplayers[1] = 3;
-    newMenu_playerSelectTypeP1 = 0;
-    newMenu_currentModelSelectBaseP1 = obi_wan_model;
-    newMenu_currentModelSelectNGPP1 = pilot_model;
-    newMenu_playerSelectTypeP2 = 0;
-    newMenu_currentModelSelectBaseP2 = qui_gon_model;
-    newMenu_currentModelSelectNGPP2 = rifle_model;
-    GameStruct.ModelSelect[0] = obi_wan_model;
-    GameStruct.ModelSelect[1] = qui_gon_model;
 }
 
 /* 0xCA690, 3 bytes, global, 0 named locals
@@ -5224,6 +5296,90 @@ static uint32_t *menu_mainLoopDefinition(uint16_t mode)
     }
 }
 
+static void menu_unlockSecretCharacter(int player)
+{
+    ExtraCharacter *secret = GetCharacterByID(loader_model);
+
+    if (player == 0) {
+        newMenu_playerSelectTypeP1 = 1;
+        newMenu_currentModelSelectNGPP1 = loader_model;
+    } else {
+        newMenu_playerSelectTypeP2 = 1;
+        newMenu_currentModelSelectNGPP2 = loader_model;
+    }
+    secret->Unlocked = 1;
+    GameStruct.ModelSelect[player] = loader_model;
+    (void)sound_PlayController(NULL, 0, menu_soundList[7], 8);
+    if (jpb_menu_platform_hooks.saveGameData != NULL) {
+        jpb_menu_platform_hooks.saveGameData(jpb_menu_platform_user_data);
+    }
+}
+
+/* Character select's hidden unlock: block, lock on and item together, or
+ * left shift, H and K (scancodes 0xE1, 0x0B, 0x0E) on the keyboard. */
+static void menu_checkSecretCharacter(unsigned players)
+{
+    const uint32_t buttons =
+        JPB_PAD_BLOCK | JPB_PAD_LOCK_ON | JPB_PAD_ITEM;
+    const uint8_t *keys = NULL;
+    size_t key_count = 0;
+
+    if (GetCharacterByID(loader_model)->Unlocked != 0) {
+        return;
+    }
+    if ((menuVars.pad[0] & buttons) == buttons) {
+        menu_unlockSecretCharacter(0);
+    }
+    if (players > 1 && (menuVars.pad[1] & buttons) == buttons) {
+        menu_unlockSecretCharacter(1);
+    }
+    if (jpb_menu_platform_hooks.keyboardState != NULL) {
+        keys = jpb_menu_platform_hooks.keyboardState(
+            &key_count, jpb_menu_platform_user_data);
+    }
+    if (keys != NULL && key_count > 0xe1u &&
+        keys[0xe1] != 0 && keys[0x0b] != 0 && keys[0x0e] != 0) {
+        menu_unlockSecretCharacter(0);
+    }
+}
+
+/* Retail blocks in its own render loop until checkP2Device sees a join. The
+ * host owns frames and joins here, so the same panel is drawn once per frame
+ * while player two is absent. Returns nonzero while waiting. */
+static int menu_waitForPlayerTwo(void)
+{
+    SCREENRECT destination;
+    CVECTOR color = {255, 255, 255, 255};
+    float left = -325.0f;
+    float top = -110.0f;
+    float right = 325.0f;
+    float bottom = 157.0f;
+    float x = 0.0f;
+    float y = 0.0f;
+
+    if (p2Connected != 0) {
+        return 0;
+    }
+    winDrawBackground(5);
+    setPivotPositionMM(&left, &top, 4);
+    setPivotPositionMM(&right, &bottom, 4);
+    destination.left = (int32_t)left;
+    destination.top = (int32_t)top;
+    destination.right = (int32_t)right;
+    destination.bottom = (int32_t)bottom;
+    _DrawTexture(menuTextures[240], destination, NULL, color, 0.99f);
+    setPivotPositionMM(&x, &y, 4);
+    player2IconOverride = 1;
+    (void)SDLTextWriteScale(
+        11, 0x80, 2, (int)x, (int)y, 2.0f, 2, "%s", allText[478]);
+    player2IconOverride = 0;
+    if ((menuVars.pad[0] & JPB_PAD_JUMP) != 0) {
+        (void)sound_PlayController(NULL, 0, menu_soundList[1], 8);
+        menu_pushMenu(0);
+    }
+    return 1;
+}
+
 void menu_mainLoop(void)
 {
     uint32_t *definition;
@@ -5351,7 +5507,10 @@ void menu_mainLoop(void)
     if (mode == 0x0d) {
         int result;
 
-        GameStruct.CurrentLevel = 9;
+        if (tempPlayersVs == 2 && menu_waitForPlayerTwo()) {
+            goto finish;
+        }
+        GameStruct.mNumContinues = 9;
         result = newMenu_P2CharacterSelect(1);
         if (result < 0) {
             menu_pushMenu(0);
@@ -5360,6 +5519,8 @@ void menu_mainLoop(void)
             GameStruct.NumPlayers = 2;
             GameStruct.versusModeFlag = 1;
             GameStruct.gameMode = 2;
+        } else if (result == 0) {
+            menu_checkSecretCharacter(2);
         }
         goto finish;
     }
@@ -5376,7 +5537,10 @@ void menu_mainLoop(void)
     if (mode == 0x0e) {
         int result;
 
-        GameStruct.CurrentLevel = 9;
+        if (GameStruct.NumPlayers == 2 && menu_waitForPlayerTwo()) {
+            goto finish;
+        }
+        GameStruct.mNumContinues = 9;
         result = GameStruct.NumPlayers == 1
             ? newMenu_P1CharacterSelect()
             : newMenu_P2CharacterSelect(0);
@@ -5384,6 +5548,9 @@ void menu_mainLoop(void)
             menu_pushMenu(0);
         } else if (result == 1) {
             menu_pushMenu(0x1a);
+        } else if (result == 0 && GameStruct.gameCompleted != 0) {
+            menu_checkSecretCharacter(
+                (unsigned)(uint8_t)GameStruct.NumPlayers);
         }
         goto finish;
     }
@@ -5399,7 +5566,7 @@ void menu_mainLoop(void)
         (void)cheatCheckKeyboard(
             cheatCheckPointKeyboard, 10, menu_JumpCheckPoint);
         menu_startAcceptDecline(JPB_PAD_START, JPB_PAD_JUMP);
-        if (GameStruct.gameMode == 2 &&
+        if (GameStruct.NumPlayers == 2 &&
             (padExist & 2u) == 0 &&
             GameStruct.versusModeFlag != 1) {
             menuBox(
@@ -5545,10 +5712,14 @@ void menu_mainLoop(void)
             winDrawBackground(5);
         }
         menu_mainMenu(ngpUnlockMdef);
-        GameStruct.gameCompleted = 1;
-        if (jpb_menu_platform_hooks.saveGameData != NULL) {
-            jpb_menu_platform_hooks.saveGameData(
-                jpb_menu_platform_user_data);
+        /* Retail rewrites the save on every frame of this notice; once is
+         * enough and spares the Xbox hard drive. */
+        if (GameStruct.gameCompleted == 0) {
+            GameStruct.gameCompleted = 1;
+            if (jpb_menu_platform_hooks.saveGameData != NULL) {
+                jpb_menu_platform_hooks.saveGameData(
+                    jpb_menu_platform_user_data);
+            }
         }
         goto finish;
     }
@@ -5558,7 +5729,7 @@ void menu_mainLoop(void)
         float width = 0.45f;
         float y;
 
-        switch (OptionStruct.ResolutionChanged) {
+        switch (OptionStruct.Language) {
         case 1:
         case 3:
             x_offset = 40.0f;
@@ -5744,6 +5915,7 @@ void menu_mainLoop(void)
 finish:
     if (mode !=
         (menuVars.menuMode[menuVars.menuModeSP & 7u] & UINT16_C(0x01ff))) {
+        ClearGlyphCache();
         menu_initNewMenu();
     }
 }
@@ -6058,7 +6230,8 @@ unsigned menu_handleMenuTriggers(int destination)
             const JPBModCharacter *mod = jpb_ModPlayer(player);
             if (mod != NULL) menu_setPlayer((unsigned)player, mod->modelId);
         }
-        menuVars.itemSelect = 0;
+        menuVars.bitSwap[0] = 0;
+        menuVars.bitSwap[1] = 0;
         menu_pushMenu(0x99);
         break;
     case 0x18: {
@@ -6093,8 +6266,7 @@ unsigned menu_handleMenuTriggers(int destination)
             }
         }
         GameStruct.ModelSelect[1] = selected;
-        if (menuVars.pSelect == 3 ||
-            GameStruct.NumPlayers == 1) {
+        if (menuVars.pSelect == 3) {
             menu_pushMenu(0x1a);
         }
         break;
@@ -6456,11 +6628,11 @@ unsigned menu_handleMenuTriggers(int destination)
         break;
     }
     case 0x97:
-        menu_setNumPlayers(1);
-        menu_continueGame();
+        GameStruct.NumPlayers = 1;
+        menu_pushMenu(4);
         break;
     case 0x98:
-        menu_setNumPlayers(2);
+        GameStruct.NumPlayers = 2;
         if (jpb_menu_platform_hooks.controllerCount != NULL &&
             jpb_menu_platform_hooks.controllerCount(
                 jpb_menu_platform_user_data) == 1 &&
@@ -6468,7 +6640,7 @@ unsigned menu_handleMenuTriggers(int destination)
             jpb_menu_platform_hooks.singleControllerFallback(
                 jpb_menu_platform_user_data);
         }
-        menu_continueGame();
+        menu_pushMenu(4);
         break;
     case 0x9a:
         tempPlayersVs = 1;
@@ -7628,14 +7800,21 @@ void menu_mainMenu(uint32_t *mdef)
     menuVars.mmFlags = 0;
     menuVars.controlFlags = 3;
     menuVars.yflag = 0;
+    /* Retail 0xCD610..0xCD69D truncates the moved offset, not the step, so
+     * the slide (which gates input) lasts as long at every resolution. The
+     * stored byte is what is clamped at zero. */
     if (menuVars.yoffset < 0) {
-        int value = menuVars.yoffset +
-            (int)(scaleAdjustmentMM * 4.0f);
-        menuVars.yoffset = (int8_t)(value < 1 ? value : 0);
+        menuVars.yoffset = (int8_t)(int)(
+            scaleAdjustmentMM * 4.0f + (float)menuVars.yoffset);
+        if (menuVars.yoffset > 0) {
+            menuVars.yoffset = 0;
+        }
     } else if (menuVars.yoffset > 0) {
-        int value = menuVars.yoffset -
-            (int)(scaleAdjustmentMM * 4.0f);
-        menuVars.yoffset = (int8_t)(value > -1 ? value : 0);
+        menuVars.yoffset = (int8_t)(int)(
+            (float)menuVars.yoffset - scaleAdjustmentMM * 4.0f);
+        if (menuVars.yoffset < 0) {
+            menuVars.yoffset = 0;
+        }
     }
     if (carousel_clip) {
         float clip_left = -379.0f;
@@ -8049,6 +8228,7 @@ unsigned mmDrawsub(uint32_t *md, unsigned index)
         menuVars.mmColorNotSelect = 15;
         menuVars.mmTotal = md[index + 1];
         menuVars.mmSubSet = 0;
+        menuVars.mmItalics = 0;
         menuVars.mmBrackets = 0;
         if (menuVars.mmTotal != 0) {
             menuVars.mmSelectPtr = NULL;

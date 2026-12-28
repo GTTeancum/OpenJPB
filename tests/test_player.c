@@ -809,7 +809,7 @@ static int test_combo_and_player_reset(void)
     sceneObject scenes[2];
     modelObject models[2];
     playerObject combo_player;
-    int32_t old_totalframes = totalframes;
+    uint32_t old_timer = gGlobalTimer;
     int index;
 
     memset(scenes, 0, sizeof(scenes));
@@ -836,7 +836,7 @@ static int test_combo_and_player_reset(void)
     CHECK(combo_player.releaseMask == UINT32_C(0xffff0000));
 
     player_gInitPlayers(0);
-    totalframes = 1234;
+    gGlobalTimer = 1234;
     CHECK(brainutl_ElapsedTime(0, 0) == 1234);
     CHECK(brainutl_ElapsedTime(1200, 33) == 1234);
     CHECK(brainutl_ElapsedTime(1200, 34) == 0);
@@ -878,12 +878,12 @@ static int test_combo_and_player_reset(void)
         CHECK(player->hitNumber == 0);
         CHECK(player->numAttackers == 0);
         CHECK(player->projectile == NULL);
-        CHECK(player->vtime == totalframes);
-        CHECK(player->ctime == totalframes);
-        CHECK(player->dtime == totalframes);
+        CHECK(player->vtime == gGlobalTimer);
+        CHECK(player->ctime == gGlobalTimer);
+        CHECK(player->dtime == gGlobalTimer);
         CHECK(models[index].flags == UINT32_C(1));
     }
-    totalframes = old_totalframes;
+    gGlobalTimer = old_timer;
     return 0;
 }
 
@@ -994,7 +994,7 @@ static int test_player_refresh_start_and_checkpoint(void)
     CHECK(physics0->lastpos.vy == physics0->pos.vy);
     CHECK(physics0->lastpos.vz == physics0->pos.vz);
     CHECK(physics0->angle.vy == 0x800);
-    CHECK(physics0->validairground == -32760.0f);
+    CHECK(physics0->airGround == -32760.0f);
     CHECK(GameStruct.Counter == 0);
     CHECK(GameStruct.aCharacterData[0].Score == 0);
     CHECK(GameStruct.aCharacterData[0].Energy == 180);

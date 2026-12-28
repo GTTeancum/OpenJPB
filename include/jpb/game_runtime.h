@@ -656,6 +656,12 @@ int jpb_GameRuntimeInitWithAssets(
     const char *jpx_path,
     const char *cad_path,
     const char *bmd_path);
+/* Keeps the current session's lives, upgrades, combos, scores and unlocks
+ * across the next jpb_GameRuntimeInit*; without it that call is a new game. */
+void jpb_GameRuntimeCarryCampaign(void);
+/* Retail start-up values for lives, energy and difficulty; call it once after
+ * menu_mainInitMenu and before the save is applied. */
+void jpb_GameRuntimeBeginSession(void);
 int jpb_GameRuntimeInitWithPlayerAssets(
     JPBGameRuntime *runtime,
     const char *jpx_path,
@@ -747,6 +753,9 @@ void jpb_GameRuntimeSetLoadScreenPresentHook(
 int jpb_GameRuntimeRenderLoadScreen(
     JPBGameRuntime *runtime,
     JPBSoftwareFramebuffer *framebuffer);
+/* Drop captured draws not yet presented (e.g. the last menu frame's) so a
+   loading screen drawn next is presented alone. */
+void jpb_GameRuntimeDiscardCapturedDraws(JPBGameRuntime *runtime);
 /* Composite captured menu draws in the shared hardware/software depth order. */
 int jpb_GameRuntimeRenderTitleDraws(
     JPBGameRuntime *runtime,

@@ -685,7 +685,7 @@ static void pwrup_resurrect_after_life(const _svector *position)
     test_position.vy = (float)position->vy;
     test_position.vz = (float)position->vz;
     if (cliptofrustrum(
-            collisionfrustrum,
+            clippingfrustrum,
             &test_position,
             -0x40,
             NULL) != 0) {
@@ -703,7 +703,7 @@ static void pwrup_resurrect_after_life(const _svector *position)
         position->vy,
         position->vz);
     player_physics = &maPhysicsData[player_index];
-    player_physics->validairground = (float)intersec_FindWalkHeightSV(
+    player_physics->airGround = (float)intersec_FindWalkHeightSV(
         (_svector *)(void *)position,
         NULL,
         &player->playerRoot,
@@ -805,7 +805,7 @@ static void pwrup_sound(int player_index, char *name)
     }
 }
 
-static void pwrup_checkpoint_special_case(
+static int pwrup_checkpoint_special_case(
     const _svector *position)
 {
     if ((pwrup_current_dolly_flags() & UINT32_C(0x400)) == 0) {
@@ -813,7 +813,8 @@ static void pwrup_checkpoint_special_case(
             afterLife != NULL && GameStruct.NumPlayers == 2) {
             pwrup_resurrect_after_life(position);
         }
-        return;
+        /* Retail leaves without the controller rumble here. */
+        return 0;
     }
     if (LevelSelect == 1) {
         _svector trigger = {
@@ -834,6 +835,7 @@ static void pwrup_checkpoint_special_case(
             tato_wallfrigflag = 1;
         }
     }
+    return 1;
 }
 
 static void pwrup_collect(
@@ -944,7 +946,9 @@ static void pwrup_collect(
                 }
             }
         }
-        pwrup_checkpoint_special_case(&poop->pos);
+        if (!pwrup_checkpoint_special_case(&poop->pos)) {
+            return;
+        }
         break;
     }
 

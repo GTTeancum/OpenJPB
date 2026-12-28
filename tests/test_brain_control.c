@@ -128,8 +128,7 @@ static void reset_traces(void)
     meminit();
     sprite_gInitSprites();
     LevelSelect = 0;
-    gGlobalTimer = 0;
-    totalframes = 100;
+    gGlobalTimer = 100;
     player1InputType = 0;
     player2InputType = 0;
     g_p1X = 0.0f;
@@ -226,7 +225,7 @@ static void test_ai_prelude_and_damage(void)
         (int32_t *)(void *)&shadow;
     fixture.player.pFlags =
         UINT32_C(0x44000020);
-    fixture.player.hitDelay = 1;
+    fixture.player.hitDelay = 101;
     brain_ControlPlayer(cpad, &fixture.player, 1);
     CHECK(fixture.player.currentMotion == 0);
     CHECK(fixture.player.ACTION_LOCK == 1);

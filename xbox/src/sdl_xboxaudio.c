@@ -36,7 +36,9 @@
 /* The tag name used by Original Xbox audio */
 #define XBOXAUDIO_DRIVER_NAME         "xbox"
 
-#define SAMPLE_FRAME_COUNT 1024
+#define SAMPLE_FRAME_COUNT 128 /* see BUFFER_COUNT */
+
+extern void jpb_XboxAudioSetQueue(int buffers, int most); /* audio_dma.c */
 
 static void
 xbox_audio_callback(void *pac97device, void *data)
@@ -55,10 +57,8 @@ XBOXAUDIO_CloseDevice(_THIS)
     XAudioInit(16, 2, NULL, NULL);
 
     /* Free buffers */
-    for (int i = 0; i < BUFFER_COUNT; ++i) {
-        if (_this->hidden->buffers[i] != NULL) {
-            MmFreeContiguousMemory(_this->hidden->buffers[i]);
-        }
+    if (_this->hidden->pool != NULL) {
+        MmFreeContiguousMemory(_this->hidden->pool);
     }
 
     /* Destroy the audio buffer semaphore */
@@ -96,25 +96,22 @@ XBOXAUDIO_OpenDevice(_THIS, void *handle, const char *devname, int iscapture)
     XAudioInit(16, 2, xbox_audio_callback, (void *)_this->hidden);
 
     /* Allocate buffers */
-    for (int i = 0; i < BUFFER_COUNT; ++i) {
-        _this->hidden->buffers[i] = MmAllocateContiguousMemoryEx(_this->spec.size, 0, 0xFFFFFFFF, 0, PAGE_READWRITE | PAGE_WRITECOMBINE);
-        if (_this->hidden->buffers[i] == NULL) {
-            return SDL_OutOfMemory();
-        }
-
-        /* Do not queue the first buffer */
-        if (i == 0) {
-            continue;
-        }
-
-        /* Fill buffer with silence */
-        memset(_this->hidden->buffers[i], _this->spec.silence, _this->spec.size);
+    _this->hidden->pool = MmAllocateContiguousMemoryEx(_this->spec.size * BUFFER_POOL, 0, 0xFFFFFFFF, 0, PAGE_READWRITE | PAGE_WRITECOMBINE);
+    if (_this->hidden->pool == NULL) {
+        return SDL_OutOfMemory();
+    }
+    memset(_this->hidden->pool, _this->spec.silence, _this->spec.size * BUFFER_POOL);
+    for (int i = 0; i < BUFFER_POOL; ++i) {
+        _this->hidden->buffers[i] = _this->hidden->pool + i * _this->spec.size;
+    }
+    jpb_XboxAudioSetQueue(BUFFER_COUNT - 1, BUFFER_POOL - 1);
+    for (int i = 0; i < BUFFER_COUNT - 1; ++i) {
 
         /* Send samples to XAudio */
         XAudioProvideSamples(_this->hidden->buffers[i], _this->spec.size, FALSE);
     }
 
-    _this->hidden->next_buffer = 0;
+    _this->hidden->next_buffer = BUFFER_COUNT - 1;
 
     /* Start audio playback */
     XAudioPlay();
@@ -144,7 +141,7 @@ XBOXAUDIO_PlayDevice(_THIS)
     XAudioProvideSamples(_this->hidden->buffers[_this->hidden->next_buffer], _this->spec.size, FALSE);
 
     /* Advance to next buffer */
-    _this->hidden->next_buffer = (_this->hidden->next_buffer + 1) % BUFFER_COUNT;
+    _this->hidden->next_buffer = (_this->hidden->next_buffer + 1) % BUFFER_POOL;
 
     return;
 }

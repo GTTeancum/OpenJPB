@@ -105,14 +105,14 @@ void hurtplayer(playerObject *player, int mod)
     }
 
     player->hitNumber = 1;
-    player->hitMotion = NULL;
+    player->whohitme = NULL;
     (void)sound_Play(NULL, 3, "jedihit", 3);
 
     scene = (sceneObject *)player->playerRoot.pParent;
     physics = (physicsObject *)scene->pPhysics;
-    physics->falltimer = 0;
+    physics->userdata[0] = 0;
     physics->flags &= UINT32_C(0xffffff40);
-    physics->falltimer = 0;
+    physics->userdata[0] = 0;
     physics->movemode = MOVE_NORMAL;
     player->pFlags &= UINT32_C(0xffffff7f);
     model = (modelObject *)scene->pModel;
@@ -689,7 +689,7 @@ static int scene_middle_render_simulation_enabled(void)
 
 static float scene_collision_frustum_percent(void)
 {
-    switch ((uint8_t)LevelSelect) {
+    switch ((uint8_t)GameStruct.CurrentLevel) {
     case 2:
         return 300.0f;
     case 5:

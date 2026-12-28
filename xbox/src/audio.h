@@ -3,6 +3,7 @@
 
 int jpb_XboxAudioInit(void);
 void jpb_XboxAudioPump(void);
+void jpb_XboxAudioStopMusic(void);
 
 /* gain scales decoded samples before conversion (PC pc_movie_float_to_s16). */
 int jpb_XboxAudioMovieBegin(unsigned rate, unsigned channels, float gain);

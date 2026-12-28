@@ -234,7 +234,7 @@ static int test_ai_defend_and_preframe(void)
     CHECK(ai_DefendCheck(defender) == 1);
     CHECK((defender->pFlags & UINT32_C(0x20)) != 0);
     CHECK(defender->target == target);
-    CHECK(enemy.counter[2] == 3);
+    CHECK(enemy.counter[4] == 3);
 
     maRange[0][2] = 400.0f;
     CHECK(ai_DefendCheck(defender) == 0);
@@ -1342,6 +1342,23 @@ static void test_authored_opcode_traversal_boundary(void)
     enemy.aiNum = 0;
     enemy.enemyID = 77;
     nodes[3].opcode = 0x606;
+    {
+        /* Retail does nothing for command 5 and only clears the branch for
+         * commands past its table; neither may be refused. */
+        int branch = 0;
+
+        variables[0].si = 5;
+        CHECK(jpb_enemy_ExecuteOpcode(
+                  &enemy, &nodes[3], &branch, NULL) ==
+              JPB_ENEMY_OPCODE_PARSE_COMPLETE);
+        CHECK(branch == 1);
+        variables[0].si = 1000;
+        CHECK(jpb_enemy_ExecuteOpcode(
+                  &enemy, &nodes[3], &branch, NULL) ==
+              JPB_ENEMY_OPCODE_PARSE_COMPLETE);
+        CHECK(branch == 0);
+        variables[0].si = 0;
+    }
     world.nEnemy = 1;
     world.apEnemy = placements;
     placement.loc.vx = 100;
@@ -3135,6 +3152,52 @@ static void test_enemy_radar(void)
     list_InitList(&enemyList[0]);
 }
 
+/* Boss Nass (ruins AI 10) sends in his mounted guards from step 17, past the
+ * sixteen named switch slots. Refusing it left the level without an ending. */
+static int test_switch_choice_past_named_slots(void)
+{
+    uint8_t ai_storage[sizeof(BAP_AI) + 4 * sizeof(BAP_AINODE)];
+    BAP_AI *ai = (BAP_AI *)(void *)ai_storage;
+    BAP_AINODE *nodes = ai->aiNodes;
+    wsl_ENEMY enemy;
+    kfNode *kungfu = (kfNode *)(void *)ai_storage;
+    int branch = 0;
+    int index;
+
+    memset(ai_storage, 0, sizeof(ai_storage));
+    memset(&enemy, 0, sizeof(enemy));
+    ai->numNodes = 4;
+    enemy.pAI = ai;
+    enemy.kungfu = kungfu;
+    nodes[0].opcode = 0x4105;
+    nodes[0].vx.si = 6;
+    nodes[0].iParent = -1;
+    nodes[0].iChild = 1;
+    nodes[0].iSibling = -1;
+    for (index = 1; index < 4; ++index) {
+        nodes[index].opcode = 0x180;
+        nodes[index].iChild = -1;
+        nodes[index].iSibling = (int16_t)(index < 3 ? index + 1 : -1);
+    }
+    for (index = 16; index < 20; ++index) {
+        enemy.currAIMode = (int16_t)index;
+        branch = 0;
+        CHECK(jpb_enemy_ExecuteOpcode(&enemy, &nodes[0], &branch, NULL) ==
+              JPB_ENEMY_OPCODE_PARSE_COMPLETE);
+        CHECK(branch == 1);
+        CHECK(enemy.pAINode == &nodes[1]);
+        CHECK(jpb_enemy_ExecuteOpcode(&enemy, &nodes[0], &branch, NULL) ==
+              JPB_ENEMY_OPCODE_PARSE_COMPLETE);
+        CHECK(enemy.pAINode == &nodes[2]);
+        CHECK(enemy.switchDataTail[index - 16] == 2);
+    }
+    CHECK(enemy.kungfu == kungfu);
+    enemy.currAIMode = 20;
+    CHECK(jpb_enemy_ExecuteOpcode(&enemy, &nodes[0], &branch, NULL) ==
+          JPB_ENEMY_OPCODE_PARSE_INVALID_DATA);
+    return 0;
+}
+
 int main(void)
 {
     EnemyFixture near_enemy;
@@ -3199,6 +3262,8 @@ int main(void)
     CHECK(enemyList[0].head == &near_enemy.enemy.node);
     CHECK(jpb_enemy_LastFrameResult(NULL) == JPB_ENEMY_OPCODE_PARSE_COMPLETE);
     jpb_EnemySetAiSuspended(0);
+
+    CHECK(test_switch_choice_past_named_slots() == 0);
 
     if (failures != 0) {
         fprintf(

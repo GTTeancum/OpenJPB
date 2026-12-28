@@ -1122,7 +1122,7 @@ int brain_ThrowEnder(int32_t *cpad, playerObject *player)
             &player->playerRoot, 0);
         brain_SetTrajectory(player, velocity, angle);
         player->pMotionCallBack = funcArray[6];
-        player->fLife = 0;
+        player->fStun = 0;
         player->hitNumber = 0;
         player->hitDelay =
             gGlobalTimer + UINT32_C(0x0c00);

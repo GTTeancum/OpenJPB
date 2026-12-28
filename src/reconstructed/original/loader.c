@@ -980,6 +980,19 @@ void loader_LoadJedi(void)
     loader_PostCreatePlayer(pPlayer1);
 }
 
+void jpb_LoaderPlayerAssetNames(
+    int model, const char **cad, const char **bmd, const char **cmb)
+{
+    *cad = model < 9 || model_anim_table[model].poolOffset >= 0
+        ? sModelNames[model]
+        : sAnimNames[model_anim_table[model].poolID];
+    if (model == 0x29) {
+        *cad = "turret_a";
+    }
+    *bmd = sModelNames[model == 0x4f ? 10 : model];
+    *cmb = sModelNames[model == 0x4f ? 53 : model];
+}
+
 /* 0xBCDB0, 244 bytes, local, 3 named locals
  * loader_LoadJediCAD
  * PDB type: char* (int)

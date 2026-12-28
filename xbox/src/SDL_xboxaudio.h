@@ -32,10 +32,19 @@
 
 #define _THIS  SDL_AudioDevice *_this
 
-#define BUFFER_COUNT 8
+/* OpenJPB: four 128-frame buffers. Every buffer is queued to the AC97
+   before any new mix reaches it, so the queue length is the output delay:
+   4 x 128 / 48000 = 11 ms (eight 1024-frame buffers held effects ~171 ms
+   behind the picture). The polling thread in audio.c runs time-critical.
+   XEMU fetches in bursts larger than that and ran dry ~77 times a second,
+   so audio_dma.c lengthens the queue, up to BUFFER_POOL - 1 buffers, only
+   while the engine keeps halting for want of data. */
+#define BUFFER_COUNT 4
+#define BUFFER_POOL 28 /* below the 32 AC97 descriptors */
 
 typedef struct SDL_PrivateAudioData {
-    void* buffers[BUFFER_COUNT];
+    unsigned char *pool; /* BUFFER_POOL buffers, physically contiguous */
+    void* buffers[BUFFER_POOL];
     int next_buffer;
     SDL_sem *playsem;
 } SDL_PrivateAudioData;

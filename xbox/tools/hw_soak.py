@@ -56,7 +56,7 @@ def emit(record):
 
 def session():
     args = SimpleNamespace(map=REPO / 'xbox/build/OpenJPB.map', out=a.out, xbox=a.host,
-                           port=None, gdb_port=None, pid=None)
+                           port=None, pid=None)
     return xemu_pad.Session(args)
 
 

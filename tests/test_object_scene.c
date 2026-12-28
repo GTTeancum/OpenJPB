@@ -717,9 +717,9 @@ static int test_hurtplayer_nonfatal_and_death(void)
     player.playerRoot.objectID = 0;
     player.playernum = 0;
     player.pFlags = 0x80;
-    player.hitMotion = (Motion *)(uintptr_t)1;
+    player.whohitme = &gaPlayerData[1];
     physics.flags = UINT32_MAX;
-    physics.falltimer = 123;
+    physics.userdata[0] = 123;
     physics.movemode = MOVE_FLY;
     model.flags = UINT32_MAX;
     GameStruct.aCharacterData[0].Energy = 10;
@@ -754,7 +754,7 @@ static int test_hurtplayer_nonfatal_and_death(void)
     CHECK(scene.sceneRoot.flags == 0x20u);
     CHECK(player.pFlags == 0x200u);
     CHECK(player.hitNumber == 1);
-    CHECK(player.hitMotion == NULL);
+    CHECK(player.whohitme == NULL);
     CHECK(GameStruct.aCharacterData[0].Items == 0);
     CHECK(GameStruct.aCharacterData[0].PowerType == 0);
     CHECK(GameStruct.aCharacterData[0].PowerLevel == 500);
@@ -763,7 +763,7 @@ static int test_hurtplayer_nonfatal_and_death(void)
     CHECK(player.shadow == NULL);
     CHECK(shadow.sp_Flags == 0x21);
     CHECK(scb.scb_flags == 0x41);
-    CHECK(physics.falltimer == 0);
+    CHECK(physics.userdata[0] == 0);
     CHECK(physics.flags == UINT32_C(0xffffff40));
     CHECK(physics.movemode == MOVE_NORMAL);
     CHECK(model.flags == UINT32_C(0xffffffef));

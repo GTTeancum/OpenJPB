@@ -847,7 +847,9 @@ static int test_tank_drive_state(void)
     tank.pEnemy = &enemy;
     tank.paMotions = motions;
     enemy.pPlace = &placement;
-    placement.aiDf.activeFlags = UINT32_C(0x04000000);
+    enemy.enemyFlags = UINT32_C(0x04000000);
+    gaPlayerData[0].pFlags = 0;
+    tank.playerRoot.objectID = 5;
     scene.pPhysics = &physics.physicsRoot;
     scene.pAnim = &animation.animRoot;
     driver.playerPad.cpad[1] = UINT32_C(0x1000);
@@ -868,9 +870,9 @@ static int test_tank_drive_state(void)
     coll_gRegisterNode(tank.playernum, &nodes[2]);
     CHECK(ai_Tank(NULL, &tank) == -1);
     CHECK(playertankindex == tank.playernum + 1);
-    CHECK(physics.trajectory == 0x7ffe);
+    CHECK(physics.mass == 0x7ffe);
     CHECK(physics.constmov.vz == 6.0f);
-    CHECK((driver.pFlags & UINT32_C(0x80)) != 0);
+    CHECK((gaPlayerData[0].pFlags & UINT32_C(0x80)) != 0);
     CHECK((nodes[0].flags & UINT32_C(0x20000000)) != 0);
     CHECK((nodes[1].flags & UINT32_C(0x20000000)) != 0);
     CHECK((nodes[2].flags & UINT32_C(0x20000000)) != 0);
@@ -910,7 +912,7 @@ static int test_machinegun_target_selection(void)
     gaPlayerData[2].pEnemy = &targetEnemy;
     targetScene.pScene = &targetScene.sceneRoot;
     targetEnemy.pPlace = &targetPlacement;
-    targetPlacement.aiDf.daDelay = 2;
+    targetPlacement.aiDf.ownerType = 2;
     targetScene.pPhysics = &targetPhysics.physicsRoot;
     targetPhysics.pos.vz = 100.0f;
     GameStruct.aCharacterData[2].Energy = 10;

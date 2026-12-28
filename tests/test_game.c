@@ -2747,6 +2747,7 @@ static int test_level_countdown_outcomes(void)
     GameStruct.GameState = 0;
     secretBits = 0;
     LevelSelect = 14;
+    GameStruct.CurrentLevel = 14;
     OptionStruct.ScreenWidth = 960;
     OptionStruct.ScreenHeight = 540;
     scaleAdjustment = getScaleAdjustment();

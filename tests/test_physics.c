@@ -221,7 +221,7 @@ static int test_update_scene_object(void)
     scene->pPlayer = &player->playerRoot;
     player->playerRoot.objectID = 0;
     player->playerRoot.pParent = &scene->sceneRoot;
-    player->target = target;
+    player->locked = target;
 
     target_physics->physicsRoot.objectID = 1;
     target_physics->physicsRoot.pParent =
@@ -299,10 +299,10 @@ static int test_set_recoil(void)
     player.target = &target;
     target.playerRoot.pParent = &target_scene.sceneRoot;
     target_scene.pPhysics = &target_physics.physicsRoot;
-    physics.pos.vx = -25.0f;
-    physics.pos.vz = 40.0f;
-    target_physics.pos.vx = 75.0f;
-    target_physics.pos.vz = -60.0f;
+    physics.vpos.vx = -25;
+    physics.vpos.vz = 40;
+    target_physics.vpos.vx = 75;
+    target_physics.vpos.vz = -60;
     physics.constmov.vz = 10.0f;
     expected_facing = ratan2(100, -100) & 0x0fff;
 
@@ -936,7 +936,7 @@ static int test_turn_to_attack(void)
     animation.pCurrentAnimSeq = &current_sequence;
     animation.pMotion = &motion;
     animation.animFrameIndex = 0;
-    physics.vmov.vx = 1;
+    physics.constmov.vz = 1.0f;
     physics.angle.vy = 0;
     gSCENE_READY = 0;
     gGlobalFrameRate = 2048;
@@ -951,7 +951,7 @@ static int test_turn_to_attack(void)
     CHECK(physics.angle.vy == 256);
 
     animation.tweenFramesLeft = 0;
-    physics.vmov.vx = 0;
+    physics.constmov.vz = 0.0f;
     physics_gTurnToAttack(&actor, 2048, 2);
     CHECK(physics.angle.vy == 256);
     return 0;
@@ -1139,7 +1139,7 @@ static int test_move_player_direct_and_special_paths(void)
     CHECK(physics.pos.vx == 11.0f);
     CHECK(physics.pos.vy == 22.0f);
     CHECK(physics.pos.vz == 33.0f);
-    CHECK(physics.validairground == 22.0f);
+    CHECK(physics.airGround == 22.0f);
     CHECK(physics.flags == UINT32_C(0x00000040));
     CHECK(player.pFlags == 0);
     CHECK(player.groundDelay == 0);
@@ -1148,7 +1148,7 @@ static int test_move_player_direct_and_special_paths(void)
         &actor, &scene, &model, &physics, &animation, &player);
     physics.movemode = MOVE_NORMAL;
     physics.flags = UINT32_C(0x00000040);
-    player.playerID = 0x3e;
+    player.currentMotion = 0x3e;
     player.pFlags = UINT32_C(0x40000008);
 
     CHECK(jpb_PhysicsMovePlayer(&physics) ==
@@ -3192,7 +3192,7 @@ static int test_ground_target_and_object_owners(void)
     player1->playerRoot.pParent = &maSceneData[1].sceneRoot;
 
     leveldata = map_words;
-    maPhysicsData[0].lastpolyhit = &polygon;
+    maPhysicsData[0].mapinfo.poly = &polygon;
     map_words[1] = INT32_C(0x20000);
     CHECK(physics_gCheckGround(player0) == 1);
     map_words[1] = 0;
@@ -3202,7 +3202,7 @@ static int test_ground_target_and_object_owners(void)
     maPhysicsData[0].pos.vy = 133.0f;
     CHECK(physics_gCheckGround(player0) == 1);
     player0->pFlags = UINT32_C(1);
-    maPhysicsData[0].radius = 8;
+    maPhysicsData[0].height = 8;
     maPhysicsData[0].pos.vy = 131.0f;
     CHECK(physics_gCheckGround(player0) == 1);
     player0->pFlags = 0;
@@ -3275,9 +3275,9 @@ static int test_nearest_physics_target(void)
             &maSceneData[id].sceneRoot;
         player->pEnemy = &enemies[index];
         enemies[index].pPlace = &placements[index];
-        placements[index].aiDf.daDelay = 7;
+        placements[index].aiDf.ownerType = 7;
     }
-    placements[3].aiDf.daDelay = 8;
+    placements[3].aiDf.ownerType = 8;
     maSceneData[4].sceneRoot.flags = UINT32_C(0x20);
     maRange[0][2] = 500.0f;
     maRange[0][3] = 100.0f;
@@ -3503,19 +3503,19 @@ static int test_snapshot_position(void)
     scene->v3SnapShotPosition.vz = 300;
     physics_gSnapShotPosition(&player.playerRoot, 60);
     CHECK(physics->pos.vx == 10.0f);
-    CHECK(physics->pos.vy == 20.0f);
+    CHECK(physics->pos.vy == 80.0f);
     CHECK(physics->pos.vz == 30.0f);
     CHECK(physics->snapshotpos.vx == 100.0f);
-    CHECK(physics->snapshotpos.vy == 260.0f);
+    CHECK(physics->snapshotpos.vy == 200.0f);
     CHECK(physics->snapshotpos.vz == 300.0f);
 
-    player.playerID = 2;
+    player.playernum = 2;
     model.flags = UINT32_C(0x20);
     pelvis.id = NODE_DYNAMIC;
     pelvis.v3RotCenter.vy = 777;
-    coll_gRegisterNode(player.playerID, &pelvis);
+    coll_gRegisterNode(player.playernum, &pelvis);
     physics_gSnapShotPosition(&player.playerRoot, 60);
-    CHECK(physics->snapshotpos.vy == 777.0f);
+    CHECK(physics->pos.vy == 777.0f);
 
     player.pFlags = UINT32_C(0x2000);
     physics->pos.vx = -1.0f;
@@ -4707,6 +4707,96 @@ static int test_retail_collision_differential(const char *path)
             }
         }
 
+        /* Flat blocks: a one-cell map whose block has no library parts. */
+        {
+            enum { FAT_WORDS = 0x100 * 4 + 64, FAT_CUBE = 0x100 * 4,
+                   FAT_POLY = FAT_CUBE + 8, FAT_NORMAL = FAT_POLY + 12 };
+            int32_t *fat_storage =
+                (int32_t *)calloc(FAT_WORDS + 4, sizeof(int32_t));
+            int32_t *fat_map = fat_storage + 4;
+            int32_t *world_map = leveldata;
+            int32_t world_rows = mapyend;
+            int hits = 0;
+
+            CHECK(fat_storage != NULL);
+            fat_map[-4] = FAT_POLY << 11;
+            fat_map[-2] = 4 << 10;
+            fat_map[0x7f + 2 * 0x100] = (int32_t)(
+                UINT32_C(0x80000000) | FAT_CUBE);
+            fat_map[FAT_CUBE] = INT32_C(0x40000000) | (7 << 7);
+            fat_map[FAT_POLY] = FAT_NORMAL;
+            fat_map[FAT_NORMAL + 1] = 511 << 10;
+            leveldata = fat_map;
+            mapyend = 4;
+            *retail_leveldata = fat_map;
+            *retail_mapyend = 4;
+            for (iteration = 0; iteration < 4096; ++iteration) {
+                FVECTOR from = {
+                    physics_retail_random_float(280.0f, 480.0f),
+                    physics_retail_random_float(20.0f, 260.0f),
+                    physics_retail_random_float(-31980.0f, -31780.0f)};
+                FVECTOR move = {
+                    physics_retail_random_float(-0.6f, 0.6f),
+                    -1.0f,
+                    physics_retail_random_float(-0.6f, 0.6f)};
+                float distance =
+                    physics_retail_random_float(0.25f, 256.0f);
+                float radius = physics_retail_random_float(24.0f, 60.0f);
+                FVECTOR to;
+                _movement_packet our_mvp;
+                _collide_info our_best;
+                int32_t *cubes[2] = {NULL, NULL};
+                int32_t *entries[2] = {NULL, NULL};
+                int32_t *polys[2] = {NULL, NULL};
+                int results[2];
+                int y1 = (int)(physics_retail_random() % 3U) * 8;
+
+                /* Corner 0 reads a whole word, so its Y includes corner 1. */
+                fat_map[FAT_POLY + 3] =
+                    (int)(physics_retail_random() & 31U) |
+                    ((iteration & 1) != 0 ? y1 << 16 : 0);
+                fat_map[FAT_POLY + 4] =
+                    (int)(physics_retail_random() & 31U);
+                fat_map[FAT_POLY + 5] = 0x8000 | (0x0200 << 16);
+                fat_map[FAT_POLY + 6] = 0x7f00 | (0x0200 << 16);
+                fat_map[FAT_POLY + 7] = 0x8000 | (0x0300 << 16);
+                fat_map[FAT_POLY + 8] = 0x7f00 | (0x0300 << 16);
+                (void)VectorNormalize(&move);
+                to.vx = from.vx + move.vx * distance;
+                to.vy = from.vy + move.vy * distance;
+                to.vz = from.vz + move.vz * distance;
+                memset(&mvp, 0, sizeof(mvp));
+                memset(&cvars, 0, sizeof(cvars));
+                memset(&bestinfo, 0, sizeof(bestinfo));
+                results[0] = newclosestPoly(
+                    &from, &to, &move, distance, radius, &move, 2,
+                    &cubes[0], &entries[0], &polys[0]);
+                our_mvp = mvp;
+                our_best = bestinfo;
+                memset(retail_mvp, 0, sizeof(*retail_mvp));
+                memset(retail_cvars, 0, sizeof(*retail_cvars));
+                memset(retail_bestinfo, 0, sizeof(*retail_bestinfo));
+                results[1] = retail_new_closest_poly(
+                    &from, &to, &move, distance, radius, &move, 2,
+                    &cubes[1], &entries[1], &polys[1]);
+                CHECK(results[0] == results[1]);
+                CHECK(memcmp(&our_mvp, retail_mvp, sizeof(our_mvp)) == 0);
+                CHECK(memcmp(
+                          &our_best, retail_bestinfo,
+                          sizeof(our_best)) == 0);
+                CHECK(cubes[0] == cubes[1]);
+                CHECK(entries[0] == entries[1]);
+                CHECK(polys[0] == polys[1]);
+                hits += results[0];
+            }
+            CHECK(hits > 256);
+            leveldata = world_map;
+            mapyend = world_rows;
+            *retail_leveldata = world_map;
+            *retail_mapyend = world_rows;
+            free(fat_storage);
+        }
+
         {
             playerObject reconstructed_player;
             playerObject retail_player;
@@ -5055,6 +5145,38 @@ static int test_retail_collision_differential(const char *path)
 }
 #endif
 
+/* The Core finale repositions Maul's freed slot (object ID -1). Its own
+ * position may change, but nothing in front of the tables may. This reads (never
+ * writes) the bytes in front of the scene table. */
+static int test_set_position_ignores_freed_slot(void)
+{
+    static uint8_t before[sizeof(sceneObject)];
+    sceneObject *scene = &maSceneData[1];
+    physicsObject *physics = &maPhysicsData[1];
+    objectRoot root;
+    uint8_t *front = (uint8_t *)(void *)(
+        (uintptr_t)(void *)maSceneData - sizeof(sceneObject));
+    volatile uint8_t *front_bytes = front;
+    size_t index;
+
+    memset(&root, 0, sizeof(root));
+    memset(scene, 0, sizeof(*scene));
+    memset(physics, 0, sizeof(*physics));
+    root.pParent = (void *)scene;
+    scene->pPhysics = (void *)physics;
+    physics->physicsRoot.objectID = -1;
+    for (index = 0; index < sizeof(before); ++index) {
+        before[index] = front_bytes[index];
+    }
+    physics_gSetPosition(&root, 0x7989, 0x0a00, -0x3558);
+    CHECK(physics->pos.vx == 31113.0f);
+    CHECK(physics->pos.vy == 2560.0f);
+    for (index = 0; index < sizeof(before); ++index) {
+        CHECK(before[index] == front_bytes[index]);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     CHECK(test_debug_player_model_owner() == 0);
@@ -5112,6 +5234,7 @@ int main(int argc, char **argv)
     CHECK(test_launch_map_anim_effects() == 0);
     CHECK(test_process_physics_objects_scheduler() == 0);
     CHECK(test_reset_jedi_complete() == 0);
+    CHECK(test_set_position_ignores_freed_slot() == 0);
     CHECK(test_streets_ending_collision_trigger() == 0);
     puts("physics tests passed");
     return 0;

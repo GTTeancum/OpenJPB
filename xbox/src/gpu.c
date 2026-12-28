@@ -759,6 +759,22 @@ static void write_flicker_log(void)
     fclose(log);
 }
 
+/* Diagnostic: [frame&255] = {frame, presented us, first scanned out us,
+   buffer}. Scan-out is polled from the AC97 service thread every ~2 ms. */
+volatile unsigned jpb_XboxFrameTiming[256][4];
+extern unsigned jpb_XboxMicroseconds(void);
+static volatile unsigned scanout_last;
+void jpb_XboxGpuPollScanout(unsigned now)
+{
+    unsigned shown=VIDEOREG(PCRTC_START)&0x03ffffff;
+    if(shown==scanout_last)return;
+    scanout_last=shown;
+    unsigned frame=jpb_XboxSmokeFrame;
+    for(unsigned back=0;back<4;++back) {
+        volatile unsigned *t=jpb_XboxFrameTiming[(frame-back)&255];
+        if(t[0]==frame-back && t[3]==shown && t[1] && !t[2]) {t[2]=now;break;}
+    }
+}
 void jpb_XboxGpuPresent(void)
 {
     flush_model_batch();
@@ -784,6 +800,10 @@ void jpb_XboxGpuPresent(void)
        buffer is the one on screen. Check the scan-out address instead. */
     probe_flash();
     last_finished_buffer=(uint32_t)(uintptr_t)pb_back_buffer()&0x03ffffff;
+    {
+        volatile unsigned *t=jpb_XboxFrameTiming[jpb_XboxSmokeFrame&255];
+        t[2]=0;t[0]=jpb_XboxSmokeFrame;t[3]=last_finished_buffer;t[1]=jpb_XboxMicroseconds();
+    }
     while (pb_finished()) {}
     guard_shown_buffer();
     write_flicker_log();

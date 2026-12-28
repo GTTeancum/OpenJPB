@@ -94,6 +94,33 @@ char jpb_XboxSfxPlayedPaths[SFX_PLAY_RECORDS][SFX_PLAY_PATH_BYTES];
 volatile unsigned jpb_XboxSfxPlayedFrames[SFX_PLAY_RECORDS];
 volatile unsigned jpb_XboxSfxPlayedCount;
 extern volatile unsigned jpb_XboxSmokeFrame;
+/* Diagnostic: per-sound timing, read over XBDM. Microseconds from the
+   performance counter. [0] game frame, [1] requested, [2] mixed (callback
+   start), [3] AC97 submission index of the mixed buffer, [4] frame offset in
+   that buffer, [5] reached the DAC (buffer started + offset), [6] voice. */
+enum { SFX_TIMING_RECORDS=256 };
+volatile unsigned jpb_XboxSfxTiming[SFX_TIMING_RECORDS][7];
+volatile unsigned jpb_XboxSfxTimingCount;
+static volatile unsigned sfx_timing_open[VOICES];   /* record index + 1 */
+extern volatile LONG jpb_XboxAc97Submitted;
+unsigned jpb_XboxMicroseconds(void)
+{
+    static uint64_t frequency;
+    if(!frequency)frequency=KeQueryPerformanceFrequency();
+    return (unsigned)(KeQueryPerformanceCounter()*1000000ull/frequency);
+}
+/* Called by the AC97 service with the number of buffers that have finished;
+   buffer `completed` is now playing. */
+void jpb_XboxSfxTimingStamp(unsigned completed,unsigned now)
+{
+    unsigned count=jpb_XboxSfxTimingCount;
+    unsigned first=count>SFX_TIMING_RECORDS?count-SFX_TIMING_RECORDS:0;
+    for(unsigned k=first;k<count;++k) {
+        volatile unsigned *r=jpb_XboxSfxTiming[k%SFX_TIMING_RECORDS];
+        if(r[2] && !r[5] && (int)(completed-r[3])>=0)
+            r[5]=now+(unsigned)((uint64_t)r[4]*1000000u/RATE);
+    }
+}
 static volatile unsigned callbacks;
 static volatile unsigned mixed_frames,mixed_peak;
 static SDL_Thread *ac97_service_thread;
@@ -169,6 +196,8 @@ static void mix(void *unused,Uint8 *output,int bytes)
 {
     (void)unused;
     int16_t *out=(int16_t *)output;
+    unsigned mix_started=jpb_XboxMicroseconds();
+    unsigned submission=(unsigned)jpb_XboxAc97Submitted;
     if(movie_audio.playing){
         unsigned buffered=movie_audio.write_frame-movie_audio.read_frame;
         if(buffered<jpb_XboxMovieAudioLowWater)jpb_XboxMovieAudioLowWater=buffered;
@@ -191,6 +220,11 @@ static void mix(void *unused,Uint8 *output,int bytes)
                     if(!v->fade) {v->sample=NULL;continue;}
                     gain=(int)((uint64_t)gain*v->fade/v->total_fade);
                     --v->fade;
+                }
+                if(v->frame==0 && sfx_timing_open[i]) {
+                    volatile unsigned *rec=jpb_XboxSfxTiming[(sfx_timing_open[i]-1)%SFX_TIMING_RECORDS];
+                    rec[3]=submission;rec[4]=(unsigned)f;rec[2]=mix_started;
+                    sfx_timing_open[i]=0;
                 }
                 int l,r;
                 voice_frame(v,&l,&r);
@@ -367,6 +401,7 @@ static void music_play(int index,const char *name,int volume,int loop,void *unus
     SDL_UnlockAudioDevice(device);
 }
 
+void jpb_XboxAudioStopMusic(void){music_stop();}
 static int music_control(JPBAudioStreamControl control,int value,void *unused)
 {
     (void)unused;
@@ -424,9 +459,12 @@ static int service_ac97(void *unused)
 {
     extern void jpb_XboxAudioService(void);
     (void)unused;
+    /* The AC97 queue holds only ~11 ms (SDL_xboxaudio.h); completions must
+       be noticed promptly even while the game thread is busy. */
+    SDL_SetThreadPriority(SDL_THREAD_PRIORITY_TIME_CRITICAL);
     for (;;) {
         jpb_XboxAudioService();
-        SDL_Delay(5);
+        SDL_Delay(1);
     }
     return 0;
 }
@@ -574,6 +612,12 @@ static uint16_t play(void *chunk,int loops,VECTOR *position,int bank,char *name,
         voices[i]=(Voice){.sample=s,.loops=loops,.left=255,.right=255,.volume=128};
         result=(uint16_t)i;s->used=++clock_value;++plays;
         {
+            unsigned k=jpb_XboxSfxTimingCount;
+            volatile unsigned *rec=jpb_XboxSfxTiming[k%SFX_TIMING_RECORDS];
+            rec[2]=rec[5]=0;rec[0]=jpb_XboxSmokeFrame;rec[1]=jpb_XboxMicroseconds();rec[6]=i;
+            sfx_timing_open[i]=k+1;jpb_XboxSfxTimingCount=k+1;
+        }
+        {
             unsigned record=jpb_XboxSfxPlayedCount++%SFX_PLAY_RECORDS;
             snprintf(jpb_XboxSfxPlayedPaths[record],SFX_PLAY_PATH_BYTES,"%s",s->path);
             jpb_XboxSfxPlayedFrames[record]=jpb_XboxSmokeFrame;
@@ -639,7 +683,7 @@ int jpb_XboxAudioInit(void)
 {
     if(SDL_InitSubSystem(SDL_INIT_AUDIO)<0)return 0;
     SDL_AudioSpec desired={0},obtained;
-    desired.freq=RATE;desired.format=AUDIO_S16LSB;desired.channels=2;desired.samples=1024;desired.callback=mix;
+    desired.freq=RATE;desired.format=AUDIO_S16LSB;desired.channels=2;desired.samples=128;desired.callback=mix;
     device=SDL_OpenAudioDevice(NULL,0,&desired,&obtained,0);
     if(!device)return 0;
     ac97_service_thread=SDL_CreateThread(service_ac97,"OpenJPB AC97 service",NULL);

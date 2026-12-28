@@ -267,7 +267,7 @@ function Invoke-MovieSmoke {
     $framePath = Join-Path $OutputDirectory "$name.ppm"
     $arguments = @($Mesh)
     if ($RunMode -eq 'Headless') {
-        $arguments += @('--headless')
+        $arguments += @('--headless', '--control-harness')
     } elseif ($RunMode -eq 'Hardware') {
         $arguments += @('--hidden-window', '--control-harness')
     } else {

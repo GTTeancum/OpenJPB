@@ -24,7 +24,7 @@ p.add_argument('--frames', default='20,45,105,165,195,255,450,650')
 p.add_argument('--timeout', type=int, default=180)
 p.add_argument('--telemetry-only', action='store_true',
                help='Read process-local frame/input state without taking native screenshots')
-p.add_argument('--helper', type=Path, default=Path('C:/Programming/GitHub/OpenJKDF2ogx/scripts/xbox/xemu_native_screenshot.py'))
+p.add_argument('--helper', type=Path, default=Path(__file__).resolve().with_name('xemu_native_screenshot.py'))
 p.add_argument('--exe', type=Path, default=Path('C:/Games/Emulators/Xemu/xemu.exe'))
 a = p.parse_args()
 if a.capture_dir is None:

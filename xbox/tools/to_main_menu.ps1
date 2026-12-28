@@ -4,7 +4,7 @@ param([string]$Out = '')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 Set-Location $repo
-& (Join-Path $PSScriptRoot 'boot_xemu.ps1') -GdbPort 9248 | Out-Null
+& (Join-Path $PSScriptRoot 'boot_xemu.ps1') | Out-Null
 # A skips each boot movie and then the title prompt; mode 0 is the main menu.
 $steps = @('until jpb_XboxStartupPhase >= 4 90', 'until jpb_XboxFrontendMode != 0 90',
     'pressuntil A jpb_XboxFrontendMode == 0 90', 'sleep 1')

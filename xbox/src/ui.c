@@ -4,6 +4,8 @@
 #include "jpb/resources.h"
 #include "jpb/whook.h"
 #include "jpb/texture.h"
+#include "jpb/text.h"
+#include <stdio.h>
 #include "jpb/software_renderer.h"
 #include "gpu.h"
 #include "ui.h"
@@ -143,5 +145,81 @@ int jpb_XboxUiLoadGameplay(void)
             TT_FRONT,0);
         if(!menuTextures[entry->textureIndex])return 0;
     }
+    /* Sprites, glows and text shadows draw with whitemat during play; the
+       front-end bank that set it is released above (menu_winLoadTextures
+       loads it the same way). */
+    {
+        const char *path=resource_getPath("white.png",JPB_RESOURCE_DEFAULT);
+        whitemat=_LoadTexture((char *)path,TT_SPRITE,1);
+        whitematAdd=_LoadTexture((char *)path,TT_SPRITE,2);
+        if(!whitemat || !whitematAdd)return 0;
+    }
     return 1;
+}
+
+/* Loading screen. Retail keeps the whole front-end bank through a level
+   load (menu_loadFrontEndArt is empty); the Xbox releases that bank first
+   for memory, so it reloads only what menu_redrawLoadscreen draws:
+   menuTextures 164-168 and the level preview menuTextures[
+   fontSpec[409+level].clut] (whitemat is loaded with the gameplay panels).
+   All are TT_FRONT, which the loader's texture_Flush masks keep, and they
+   are released once the constructor has finished (menu_killLoadScreen). */
+enum { LOAD_SCREEN_FIRST=164, LOAD_SCREEN_LAST=168,
+       LOAD_SCREEN_COUNT=LOAD_SCREEN_LAST-LOAD_SCREEN_FIRST+2 };
+static unsigned load_screen_preview;           /* menuTextures index */
+static char load_screen_preview_path[256];     /* _Material filename */
+static _Material *load_screen[LOAD_SCREEN_COUNT];
+static unsigned load_screen_index[LOAD_SCREEN_COUNT];
+
+/* Call while the front-end bank is still loaded. */
+void jpb_XboxUiRememberLoadScreen(int level)
+{
+    const unsigned count=sizeof(menuTextures)/sizeof(menuTextures[0]);
+    unsigned clut;
+    load_screen_preview=0;
+    load_screen_preview_path[0]='\0';
+    if(level<1)return;
+    if(level>15)level=15;               /* menu_redrawLoadscreen's cap */
+    clut=fontSpec[409+level].clut;
+    if(clut>=count || !menuTextures[clut] ||
+       (clut>=LOAD_SCREEN_FIRST && clut<=LOAD_SCREEN_LAST))return;
+    snprintf(load_screen_preview_path,sizeof(load_screen_preview_path),"%s",
+        menuTextures[clut]->filename);
+    load_screen_preview=clut;
+}
+
+int jpb_XboxUiLoadLoadScreen(void)
+{
+    unsigned n=0;
+    jpb_XboxUiFreeLoadScreen();
+    for(unsigned i=0;i<JPB_MENU_TEXTURE_ENTRY_COUNT;++i) {
+        const JPBMenuTextureEntry *entry=&menuTextureList[i];
+        if(entry->textureIndex<LOAD_SCREEN_FIRST ||
+           entry->textureIndex>LOAD_SCREEN_LAST || n>=LOAD_SCREEN_COUNT)continue;
+        load_screen_index[n]=entry->textureIndex;
+        if(menuTextures[entry->textureIndex]) {++n;continue;} /* front end's own */
+        load_screen[n]=_LoadTexture(
+            (char *)resource_getPath(entry->filename,JPB_RESOURCE_FRONT),TT_FRONT,0);
+        menuTextures[entry->textureIndex]=load_screen[n];
+        if(!load_screen[n++])return 0;
+    }
+    /* Before the front end is released its own preview is still loaded. */
+    if(load_screen_preview && n<LOAD_SCREEN_COUNT && !menuTextures[load_screen_preview]) {
+        load_screen[n]=_LoadTexture(load_screen_preview_path,TT_FRONT,0);
+        load_screen_index[n]=load_screen_preview;
+        menuTextures[load_screen_preview]=load_screen[n];
+        if(!load_screen[n])return 0;
+    }
+    return 1;
+}
+
+void jpb_XboxUiFreeLoadScreen(void)
+{
+    for(unsigned i=0;i<LOAD_SCREEN_COUNT;++i) {
+        if(!load_screen[i])continue;
+        if(menuTextures[load_screen_index[i]]==load_screen[i])
+            menuTextures[load_screen_index[i]]=NULL;
+        _FreeTexture(load_screen[i]);
+        load_screen[i]=NULL;
+    }
 }

@@ -420,6 +420,7 @@ void _deleteEnemy(wsl_ENEMY *enemy, int remove)
         game_gSetGameFlags(UINT32_C(0x40));
         gCheckPoint = 0;
         reStartScore[0] = 0;
+        reStartScore[1] = 0;
     }
     sound_StopSound(animation->loopHandle[0]);
     sound_StopSound(animation->loopHandle[1]);
@@ -836,7 +837,7 @@ int aisub_handleMoveFunction(
         break;
     }
 
-    if ((player->target->pFlags &
+    if ((player->target->forceFlags &
          UINT32_C(0x80)) == 0 &&
         move == 0) {
         physics_gTurnToFace(
@@ -1826,6 +1827,8 @@ static void jpb_enemy_apply_level_frame_overrides(
     }
 }
 
+JPBEnemyScriptRefusal jpb_enemy_last_refusal;
+
 JPBEnemyOpcodeParseResult jpb_enemy_ProcessActiveFrame(
     uint16_t *unsupported_opcode)
 {
@@ -1934,6 +1937,14 @@ JPBEnemyOpcodeParseResult jpb_enemy_ProcessActiveFrame(
                 parse_result !=
                     JPB_ENEMY_OPCODE_PARSE_COMPLETE) {
                 frame_result = parse_result;
+                ++jpb_enemy_last_refusal.count;
+                jpb_enemy_last_refusal.result = (int)parse_result;
+                jpb_enemy_last_refusal.enemyID = enemy->enemyID;
+                jpb_enemy_last_refusal.aiNum = enemy->aiNum;
+                jpb_enemy_last_refusal.step = enemy->currAIMode;
+                jpb_enemy_last_refusal.opcode =
+                    enemy->pAINode != NULL
+                        ? (int)(uint16_t)enemy->pAINode->opcode : -1;
                 if (unsupported_opcode != NULL) {
                     *unsupported_opcode = opcode;
                 }
@@ -2367,6 +2378,7 @@ jpb_enemy_execute_authored_opcode(
 
     case 0x105: {
         BAP_AINODE *entry;
+        uint8_t *switch_slot;
         int child_count;
         int selector;
         int match_value = 999999;
@@ -2378,9 +2390,18 @@ jpb_enemy_execute_authored_opcode(
         if (variables == NULL ||
             enemy->currAIMode < 0 ||
             enemy->currAIMode >=
-                (int)sizeof(enemy->switchData)) {
+                (int)(sizeof(enemy->switchData) +
+                      sizeof(enemy->switchDataTail))) {
             return JPB_ENEMY_OPCODE_PARSE_INVALID_DATA;
         }
+        /* Retail indexes switchData by step without a limit; steps 16 to 19
+         * reach the four bytes that follow it. */
+        switch_slot =
+            enemy->currAIMode < (int)sizeof(enemy->switchData)
+                ? &enemy->switchData[enemy->currAIMode]
+                : &enemy->switchDataTail[
+                      enemy->currAIMode -
+                      (int)sizeof(enemy->switchData)];
 
         child_count = _countChildNodes(enemy, node);
         selector = variables[0].si;
@@ -2393,20 +2414,15 @@ jpb_enemy_execute_authored_opcode(
                 do {
                     selected_entry =
                         rand() % child_count;
-                } while (selected_entry ==
-                         enemy->switchData[
-                             enemy->currAIMode]);
+                } while (selected_entry == *switch_slot);
             }
-            enemy->switchData[enemy->currAIMode] =
-                (uint8_t)selected_entry;
+            *switch_slot = (uint8_t)selected_entry;
         } else if (selector == 6) {
-            selected_entry =
-                enemy->switchData[enemy->currAIMode];
+            selected_entry = *switch_slot;
             if (selected_entry >= child_count) {
                 selected_entry = 0;
             }
-            enemy->switchData[enemy->currAIMode] =
-                (uint8_t)(selected_entry + 1);
+            *switch_slot = (uint8_t)(selected_entry + 1);
         } else {
             return JPB_ENEMY_OPCODE_PARSE_INVALID_DATA;
         }
@@ -3076,6 +3092,9 @@ jpb_enemy_execute_authored_opcode(
             camera_SetShake(6);
             return JPB_ENEMY_OPCODE_PARSE_COMPLETE;
 
+        case 5:
+            return JPB_ENEMY_OPCODE_PARSE_COMPLETE;
+
         case 6:
         case 7:
             if (enemy->pPlayer == NULL ||
@@ -3129,7 +3148,7 @@ jpb_enemy_execute_authored_opcode(
             return JPB_ENEMY_OPCODE_PARSE_COMPLETE;
 
         case 11:
-            if (variables[1].f != 0.0f &&
+            if (variables[1].si != 0 &&
                 GameStruct.CurrentLevel == 1) {
                 level_SparkRoom();
             }
@@ -3360,7 +3379,9 @@ jpb_enemy_execute_authored_opcode(
                 }
                 player_RefreshPlayer(target);
                 game_gSetScore(
-                    afterLife->playerRoot.objectID,
+                    afterLife != NULL
+                        ? afterLife->playerRoot.objectID
+                        : object_id,
                     score);
                 GameStruct.Counter = counter;
                 game_gSetForce(object_id, force);
@@ -3430,13 +3451,8 @@ jpb_enemy_execute_authored_opcode(
             return JPB_ENEMY_OPCODE_PARSE_COMPLETE;
 
         default:
-            if (diagnostic &&
-                unsupported_opcode != NULL) {
-                *unsupported_opcode = opcode;
-            }
-            return diagnostic
-                ? JPB_ENEMY_OPCODE_PARSE_UNSUPPORTED
-                : JPB_ENEMY_OPCODE_PARSE_COMPLETE;
+            *branch_flag = 0;
+            return JPB_ENEMY_OPCODE_PARSE_COMPLETE;
         }
     }
 
@@ -4220,7 +4236,7 @@ static void getintank(
     (void)game_gSetEnergy(
         vehicle->playernum, 0xfe);
     vehicle->pMainCallBack = funcArray[30];
-    driver_physics->flags |=
+    vehicle_physics->flags |=
         UINT32_C(0x100);
     jumpheld[driver_index] = 1;
     if (tankdrivers[0] != NULL) {
@@ -4299,7 +4315,8 @@ static void getonstap(
      */
     driver->paMotions[78].motionFlags |=
         UINT32_C(0xc0000000);
-    driver_physics->solidgrabbed = NULL;
+    driver_physics->collidetime = 0;
+    driver_physics->anycollidetime = 0;
     driver_flag =
         UINT32_C(1) <<
         (unsigned)(driver_index + 26);
@@ -4309,9 +4326,9 @@ static void getonstap(
         UINT32_C(0x400000);
     (void)game_gSetEnergy(
         vehicle->playernum, 0xff);
-    vehicle_physics->airTime = 0;
+    vehicle_physics->anycollidetime = 0;
     vehicle->pMainCallBack = funcArray[31];
-    stapsound = 0;
+    bestinfo.type = 0;
     jpb_enemy_vehicle_diagnostics.lastStapPositionAfterAttach =
         vehicle_physics->pos;
     ++jpb_enemy_vehicle_diagnostics.stapAttachSuccessCount;

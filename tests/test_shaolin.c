@@ -259,7 +259,7 @@ static void test_ai_movement_owners(void)
     fixture.attacker.currentMotion = 2;
     fixture.attacker.pFlags =
         UINT32_C(0x00400020);
-    fixture.attacker.hitMask = 99;
+    fixture.attacker.hitDelay = 99;
     CHECK(ai_WalkToPoint(
               &fixture.attacker,
               1,
@@ -269,7 +269,7 @@ static void test_ai_movement_owners(void)
           &fixture.motions[25]);
     CHECK((fixture.attacker.pFlags &
            UINT32_C(0x00400000)) == 0);
-    CHECK(fixture.attacker.hitMask == 0);
+    CHECK(fixture.attacker.hitDelay == 0);
 }
 
 static void test_attack_scheduler(void)

@@ -181,8 +181,7 @@ int combo_CheckCombo(
             motion = &paMotions[move];
             if ((motion->motionFlags &
                  UINT32_C(0x00100000)) != 0) {
-                motion->Recoil = 26;
-                motion->RecoilAcc = 0;
+                motion->FunctPtr = 26;
             }
             animResult = animctrl_MotionComboChain(
                 &player->playerRoot,
@@ -211,8 +210,8 @@ int combo_CheckCombo(
                 if (combo->prev >= 0) {
                     paMotions[
                         paCombos[combo->prev].Index]
-                        .combo =
-                        (uint8_t)combo->numHits;
+                        .disp =
+                        (uint8_t)combo->slack;
                 }
             } else {
                 player->mtime = 0;
@@ -228,7 +227,7 @@ int combo_CheckCombo(
                 player->chainSlack = combo->slack;
                 anim_GetSeqFrameRange(
                     &player->playerRoot,
-                    motion,
+                    &paMotions[combo->Index],
                     &fFrame,
                     &lFrame);
                 player->chainSlackEnd = (int16_t)lFrame;
@@ -501,7 +500,7 @@ void combo_ReadCombo(
         (animObject *)scene->pAnim;
     int frame =
         (animation->animFrameIndex >> 12) -
-        player->subOffset +
+        player->chainSlackEnd +
         player->chainSlack;
     int LOCK = frame < 0 || frame > player->chainSlack;
 

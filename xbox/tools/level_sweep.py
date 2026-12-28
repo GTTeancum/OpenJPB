@@ -28,7 +28,7 @@ for level in a.levels:
     (ACTIVE / 'xbox-start-level.txt').write_text(level)
     (ACTIVE / 'xbox-boss.txt').unlink(missing_ok=True)
     subprocess.run(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                    str(REPO / 'xbox/tools/boot_xemu.ps1'), '-GdbPort', '9248'],
+                    str(REPO / 'xbox/tools/boot_xemu.ps1')],
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, check=True)
     time.sleep(15)

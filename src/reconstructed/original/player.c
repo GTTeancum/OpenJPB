@@ -576,8 +576,8 @@ int player_DoCollisions(void)
             }
             if (target_index > 1 && attacker_index > 1 &&
                 attacker->playerID != 0x23 &&
-                attacker->pEnemy->pPlace->aiDf.daDelay != 3 &&
-                target->pEnemy->pPlace->aiDf.daDelay != 3) {
+                attacker->pEnemy->pPlace->aiDf.ownerType != 3 &&
+                target->pEnemy->pPlace->aiDf.ownerType != 3) {
                 continue;
             }
             if (obj_gCheckObjectFlag(
@@ -879,7 +879,7 @@ void player_RefreshPlayer(playerObject *player)
         }
         height = intersec_FindWalkHeight(
             &pos, NULL, &player->playerRoot, 0);
-        physics->validairground = (float)height;
+        physics->airGround = (float)height;
 
         if (player->playerID < 10 &&
             GameStruct.versusModeFlag == 0) {
@@ -900,7 +900,7 @@ void player_RefreshPlayer(playerObject *player)
         }
         obj_gClrObjectFlag(
             &player->playerRoot, 0, UINT32_C(0x20));
-        player->pFlags &= ~UINT32_C(0x80);
+        player->forceFlags &= ~UINT32_C(0x80);
         model->flags &= ~UINT32_C(0x10);
         if (player->shadow == NULL) {
             player->shadow =
@@ -967,7 +967,7 @@ void player_RefreshPlayer(playerObject *player)
         }
         height = intersec_FindWalkHeight(
             &pos, NULL, &player->playerRoot, 0);
-        physics->validairground = (float)height;
+        physics->airGround = (float)height;
 
         if (player->playerID < 10 &&
             GameStruct.versusModeFlag == 0) {
@@ -1015,7 +1015,7 @@ void player_RefreshPlayer(playerObject *player)
             NULL,
             &player->playerRoot,
             0);
-        physics->validairground = (float)height;
+        physics->airGround = (float)height;
         game_gSetEnergy(
             player->playernum, pEnemy->hitPoints);
         game_gSetMaxEnergy(
@@ -1092,6 +1092,7 @@ void player_ResetJedi(int index)
     player->fStun = 0;
     player->fForce = 0;
     player->playerPad.oldbits0 = 0;
+    player->playerPad.oldbits1 = 0;
     player->ACTION_LOCK = 0;
     player->runCounter = 0;
     player->groundDelay = 0;
@@ -1382,8 +1383,8 @@ void player_gProcessPlayers(void)
                 UINT32_C(0x20)) == 0 &&
             (player->forceFlags & UINT32_C(0x200)) == 0 &&
             (player->pFlags & UINT32_C(0x80)) == 0 &&
-            (physics->flags & UINT32_C(0x20000000)) == 0 &&
-            game_gGetEnergy(index) != 255) {
+            (physics->flags & UINT32_C(0x20)) == 0 &&
+            game_gGetMaxEnergy(index) != 255) {
             stage_started = jpb_player_profile_seconds();
             _AddLifeTile(
                 player,

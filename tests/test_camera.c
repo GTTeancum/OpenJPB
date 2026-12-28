@@ -486,6 +486,12 @@ static int test_gameplay_camera_owner(void)
         maPhysicsData[1].pos.vx = 9000.0f;
         maPhysicsData[1].pos.vy = 9999.0f;
         maPhysicsData[1].pos.vz = 7777.0f;
+        maPhysicsData[0].vpos.vx = 100;
+        maPhysicsData[0].vpos.vy = 200;
+        maPhysicsData[0].vpos.vz = 300;
+        maPhysicsData[1].vpos.vx = 9000;
+        maPhysicsData[1].vpos.vy = 9999;
+        maPhysicsData[1].vpos.vz = 7777;
 
         camera_SetCurrentCameraType(5);
         CHECK(camera_SetCameraPos(5) == 1);
@@ -512,6 +518,7 @@ static int test_gameplay_camera_owner(void)
         gJarJarPos.vy = 222;
         gJarJarPos.vz = 333;
         LevelSelect = 12;
+        GameStruct.CurrentLevel = 12;
 
         camera_SetCurrentCameraType(1);
         CHECK(camera_SetCameraPos(1) == 1);
@@ -527,6 +534,7 @@ static int test_gameplay_camera_owner(void)
         int expected_x;
 
         LevelSelect = 25;
+        GameStruct.CurrentLevel = 25;
         fixture.physics[0].pos.vx = 6200.9f;
         fixture.physics[1].pos.vx = 6201.9f;
         fixture.physics[0].vpos.vx = 6200;

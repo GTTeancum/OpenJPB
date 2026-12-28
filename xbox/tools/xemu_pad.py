@@ -1,7 +1,7 @@
 """Drive the OpenJPB Xbox build in XEMU through its test-only remote pad.
 
-The guest's jpb_XboxRemotePad record is written through XEMU's GDB stub
-(boot_xemu.ps1 -GdbPort). Guest counters are read through the XEMU monitor and
+The guest's jpb_XboxRemotePad record is written straight into the running
+XEMU process, without pausing it. Guest counters are read through the XEMU monitor and
 screenshots use XEMU's own screenshot facility. Never sends host input.
 
 Steps (each argument is one step):
@@ -31,6 +31,7 @@ through its debug monitor (XBDM): reads use getmem2, writes setmem, and shot
 copies the scanned-out frame. Launch the title first with the XDK's xbreboot.
 """
 import argparse
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -72,67 +73,61 @@ class Monitor:
         return values[:count] if len(values) >= count else [None] * count
 
 
-class Gdb:
-    """Minimal GDB remote client: interrupt, write memory, continue."""
+class HostMemory:
+    """Writes guest memory from outside the running emulator.
 
-    def __init__(self, port):
-        self.sock = socket.create_connection(('127.0.0.1', port), timeout=10)
-        self.sock.settimeout(10)
-        self.buffer = b''
-        self.packet('?')
-        self.running = False
-        self.resume()
+    The GDB stub can only write while the whole machine is stopped, and every
+    stop cut the sound for ~90 ms. The monitor gives the host address of a
+    guest page, so the write goes there while the game keeps running."""
 
-    def recv_packet(self):
-        while True:
-            start = self.buffer.find(b'$')
-            if start >= 0:
-                end = self.buffer.find(b'#', start)
-                if end >= 0 and len(self.buffer) >= end + 3:
-                    body = self.buffer[start + 1:end]
-                    self.buffer = self.buffer[end + 3:]
-                    self.sock.sendall(b'+')
-                    return body.decode(errors='replace')
-            part = self.sock.recv(65536)
-            if not part:
-                raise RuntimeError('XEMU GDB stub closed')
-            self.buffer += part
+    def __init__(self, monitor, pid):
+        self.monitor = monitor
+        self.kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+        self.kernel.OpenProcess.restype = ctypes.c_void_p
+        # PROCESS_QUERY_LIMITED_INFORMATION | VM_WRITE | VM_OPERATION
+        self.process = self.kernel.OpenProcess(0x1000 | 0x20 | 0x8, False, pid)
+        if not self.process:
+            raise OSError(ctypes.get_last_error(), 'cannot open the XEMU process')
+        name = ctypes.create_unicode_buffer(1024)
+        size = ctypes.c_uint32(len(name))
+        if (not self.kernel.QueryFullProcessImageNameW(
+                ctypes.c_void_p(self.process), 0, name, ctypes.byref(size))
+                or Path(name.value).name.lower() != 'xemu.exe'):
+            self.close()
+            raise RuntimeError(f'process {pid} is not XEMU')
+        self.pages = {}
 
-    def send(self, body):
-        checksum = sum(body.encode()) & 0xff
-        self.sock.sendall(f'${body}#{checksum:02x}'.encode())
+    def ask(self, command, pattern):
+        self.monitor.sock.sendall(f'{command}\n'.encode())
+        reply = self.monitor.response()
+        found = re.search(pattern, reply)
+        if not found:
+            raise RuntimeError(f'{command}: {reply.strip()}')
+        return int(found[1], 16)
 
-    def packet(self, body):
-        self.send(body)
-        return self.recv_packet()
-
-    def stop(self):
-        if self.running:
-            self.sock.sendall(b'\x03')
-            self.recv_packet()
-            self.running = False
-
-    def resume(self):
-        if not self.running:
-            self.send('c')
-            self.running = True
+    def host(self, page):
+        if page not in self.pages:
+            physical = self.ask(f'gva2gpa 0x{page:x}', r'gpa:\s*(?:0x)?([\da-fA-F]+)')
+            self.pages[page] = self.ask(f'gpa2hva 0x{physical:x}', r' is (?:0x)?([\da-fA-F]+)')
+        return self.pages[page]
 
     def write(self, address, data):
-        self.stop()
-        try:
-            reply = self.packet(f'M{address:x},{len(data):x}:{data.hex()}')
-            if reply != 'OK':
-                raise RuntimeError(f'GDB write failed: {reply}')
-        finally:
-            self.resume()
+        while data:
+            part = data[:0x1000 - (address & 0xfff)]
+            done = ctypes.c_size_t()
+            if (not self.kernel.WriteProcessMemory(
+                    ctypes.c_void_p(self.process),
+                    ctypes.c_void_p(self.host(address & ~0xfff) + (address & 0xfff)),
+                    part, ctypes.c_size_t(len(part)), ctypes.byref(done))
+                    or done.value != len(part)):
+                raise OSError(ctypes.get_last_error(), f'write to 0x{address:x} failed')
+            address += len(part)
+            data = data[len(part):]
 
     def close(self):
-        try:
-            self.stop()
-            self.send('D')
-            self.sock.close()
-        except OSError:
-            pass
+        if self.process:
+            self.kernel.CloseHandle(ctypes.c_void_p(self.process))
+            self.process = None
 
 
 class Console:
@@ -174,10 +169,10 @@ class Session:
                                  args.map.read_text()):
             self.symbols.setdefault(match[1], int(match[2], 16))
         if args.xbox:
-            self.monitor = self.gdb = Console(args.xbox)
+            self.monitor = self.memory = Console(args.xbox)
         else:
             self.monitor = Monitor(args.port)
-            self.gdb = Gdb(args.gdb_port)
+            self.memory = HostMemory(self.monitor, args.pid)
         self.pad = self.symbol('jpb_XboxRemotePad')
         self.player = 0
         self.state = [dict(buttons=0, stick=(0, 0), triggers=(0, 0)) for _ in range(2)]
@@ -220,7 +215,7 @@ class Session:
         x, y = (int(max(-1, min(1, v)) * 32767) & 0xffff for v in self.stick)
         lt, rt = (int(max(0, min(1, v)) * 255) for v in self.triggers)
         record = [magic, self.buttons, x | (y << 16), lt | (rt << 16)]
-        self.gdb.write(self.pad + 16 * self.player,
+        self.memory.write(self.pad + 16 * self.player,
                        b''.join(v.to_bytes(4, 'little') for v in record))
 
     def wait(self, frames):
@@ -257,7 +252,7 @@ class Session:
     def shot(self, name):
         if self.args.xbox:
             self.args.out.mkdir(parents=True, exist_ok=True)
-            return self.gdb.shot(self.args.out / f'{name}.png', self.video_size())
+            return self.memory.shot(self.args.out / f'{name}.png', self.video_size())
         for attempt in range(3):
             result = subprocess.run([sys.executable, str(self.args.helper), '--pid', str(self.args.pid),
                                      '--xemu-exe', str(self.args.exe), '--screenshot-dir',
@@ -353,7 +348,7 @@ class Session:
             # poke SYMBOL[+OFFSET] VALUE [BYTES]: test-only guest memory write
             address = self.symbol(words[1])
             size = int(words[3]) if len(words) > 3 else 4
-            self.gdb.write(address, (int(words[2], 0) & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
+            self.memory.write(address, (int(words[2], 0) & ((1 << (8 * size)) - 1)).to_bytes(size, 'little'))
         elif op == 'hmp':
             if self.args.xbox:
                 raise ValueError('hmp is XEMU only')
@@ -373,11 +368,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--pid', type=int, help='XEMU process (default: build/xemu/pid.txt)')
     p.add_argument('--port', type=int, default=9247)
-    p.add_argument('--gdb-port', type=int, default=9248)
     p.add_argument('--map', type=Path, default=REPO / 'xbox/build/OpenJPB.map')
     p.add_argument('--out', type=Path, default=REPO / 'xbox/test-artifacts/pad')
     p.add_argument('--helper', type=Path,
-                   default=Path('C:/Programming/GitHub/OpenJKDF2ogx/scripts/xbox/xemu_native_screenshot.py'))
+                   default=Path(__file__).resolve().with_name('xemu_native_screenshot.py'))
     p.add_argument('--exe', type=Path, default=Path('C:/Games/Emulators/Xemu/xemu.exe'))
     p.add_argument('--xbox', default=os.environ.get('XBOX_HOST'),
                    help='drive a hardware console over XBDM at this address instead of XEMU '
@@ -396,7 +390,7 @@ def main():
             if args.xbox and not session.keep:
                 session.hand_back()
         finally:
-            session.gdb.close()
+            session.memory.close()
 
 
 if __name__ == '__main__':

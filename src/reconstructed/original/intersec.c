@@ -407,32 +407,32 @@ int RaycastCheck(
                                     face[0].vx = (float)(
                                         0x8100 -
                                         (int)intersec_read_u16(fat, 20));
-                                    face[0].vy = (float)(
+                                    face[0].vz = (float)(
                                         intersec_read_i16(fat, 22) -
                                         0x7f00);
-                                    face[0].vz = (float)fat[3];
+                                    face[0].vy = (float)fat[3];
                                     face[1].vx = (float)(
                                         0x8100 -
                                         (int)intersec_read_u16(fat, 24));
-                                    face[1].vy = (float)(
+                                    face[1].vz = (float)(
                                         intersec_read_i16(fat, 26) -
                                         0x7f00);
-                                    face[1].vz = (float)
+                                    face[1].vy = (float)
                                         intersec_read_i16(fat, 14);
-                                    face[2].vx = (float)(
-                                        0x8100 -
-                                        (int)intersec_read_u16(fat, 28));
-                                    face[2].vy = (float)(
-                                        intersec_read_i16(fat, 30) -
-                                        0x7f00);
-                                    face[2].vz = (float)fat[4];
                                     face[3].vx = (float)(
                                         0x8100 -
+                                        (int)intersec_read_u16(fat, 28));
+                                    face[3].vz = (float)(
+                                        intersec_read_i16(fat, 30) -
+                                        0x7f00);
+                                    face[3].vy = (float)fat[4];
+                                    face[2].vx = (float)(
+                                        0x8100 -
                                         (int)intersec_read_u16(fat, 32));
-                                    face[3].vy = (float)(
+                                    face[2].vz = (float)(
                                         intersec_read_i16(fat, 34) -
                                         0x7f00);
-                                    face[3].vz = (float)
+                                    face[2].vy = (float)
                                         intersec_read_i16(fat, 18);
                                     distance = raycastpoly(
                                         face,
@@ -1157,12 +1157,18 @@ int zapcheck(
         return 0;
     }
 
-    (void)game_gModEnergy(player->playernum, damage);
-    if ((p->flags & UINT32_C(1)) == 0) {
+    /* Retail ignores the damage argument and passes the character ID as the
+     * energy slot. IDs past the table are dropped rather than overrunning. */
+    (void)damage;
+    if (player->playerID >= 0 &&
+        player->playerID < JPB_GAME_CHARACTER_CAPACITY) {
+        (void)game_gModEnergy(player->playerID, -20);
+    }
+    if ((player->pFlags & UINT32_C(1)) == 0) {
         motion = 39;
     } else {
-        p->constmov.vx = -p->constmov.vx;
-        p->constmov.vz = -p->constmov.vz;
+        p->airmov.vx = -p->airmov.vx;
+        p->airmov.vz = -p->airmov.vz;
         motion = 44;
     }
     (void)animctrl_MotionNoLock(

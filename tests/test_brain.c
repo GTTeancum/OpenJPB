@@ -1100,6 +1100,7 @@ static int test_animation_end_callbacks(void)
     player.pSettings.JumpVel = -600;
     player.pSettings.bkJumpAngle = 0x300;
     player.fLife = 99;
+    player.fStun = 98;
     player.hitNumber = 7;
     player.delayedMotion = 44;
     gGlobalTimer = UINT32_C(0x1000);
@@ -1108,7 +1109,8 @@ static int test_animation_end_callbacks(void)
     CHECK(player.airVelocity == 200);
     CHECK(physics.airspeed == -300);
     CHECK(physics.trajectory == 0x300);
-    CHECK(player.fLife == 0);
+    CHECK(player.fLife == 99);
+    CHECK(player.fStun == 0);
     CHECK(player.hitNumber == 0);
     CHECK(player.hitDelay == UINT32_C(0x1c00));
     CHECK(player.groundDelay == UINT32_C(0x3000));
@@ -1208,7 +1210,7 @@ static int test_bounded_jump_launch(void)
     CHECK(physics->airmov.vz == 0.0f);
     CHECK((player.pFlags & UINT32_C(1)) != 0);
     CHECK(physics->pos.vx == 10.0f);
-    CHECK(physics->snapshotpos.vy == 260.0f);
+    CHECK(physics->pos.vy == 80.0f);
     CHECK(physics->reversoi == 0);
 
     animation->Lock = 0;

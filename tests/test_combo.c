@@ -239,12 +239,12 @@ int main(void)
     memset(&animation, 0, sizeof(animation));
     player.playerRoot.pParent = &scene.sceneRoot;
     scene.pAnim = &animation.animRoot;
-    totalframes = 100;
+    gGlobalTimer = 100;
     combo_CheckHeldPad(cpad, &player, 1, 3);
     CHECK(player.bheld[0] == 100);
     CHECK(player.heldMask == 0);
 
-    totalframes = 1637;
+    gGlobalTimer = 1637;
     combo_CheckHeldPad(cpad, &player, 1, 3);
     CHECK(player.heldMask == 1);
 
@@ -259,7 +259,7 @@ int main(void)
     player.playerRoot.pParent = &scene.sceneRoot;
     memset(&OptionStruct, 0, sizeof(OptionStruct));
     animation.animFrameIndex = 0;
-    totalframes = 100;
+    gGlobalTimer = 100;
     cpad[0] = 0x10;
     cpad[1] = 0x20;
     combo_ReadCombo(cpad, &player);
@@ -269,7 +269,7 @@ int main(void)
     CHECK(player.dtime == 100);
 
     player.playerPad.bufferedbits = 0x1234;
-    totalframes = 3000;
+    gGlobalTimer = 3000;
     cpad[0] = 0;
     cpad[1] = 0;
     combo_ReadCombo(cpad, &player);
@@ -277,7 +277,7 @@ int main(void)
     CHECK(player.ctime == 100);
     CHECK(player.HeldMotion[0] == '\0');
 
-    totalframes = 13000;
+    gGlobalTimer = 13000;
     combo_ReadCombo(cpad, &player);
     CHECK(player.ctime == 13000);
     CHECK(player.vtime == 13000);
@@ -309,7 +309,7 @@ int main(void)
     player.pFlags = UINT32_C(0x02000000);
     cpad[0] = 0x4000;
     cpad[1] = 0x80;
-    totalframes = 14000;
+    gGlobalTimer = 14000;
     combo_ReadCombo(cpad, &player);
     CHECK(cpad[0] == 0);
     CHECK(cpad[1] == 0);

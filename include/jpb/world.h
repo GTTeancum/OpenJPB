@@ -211,6 +211,10 @@ struct wsl_ENEMY {
     int16_t prevAIMode[3];
     int32_t stackID;
     uint8_t switchData[16];
+    /* The matched x64 record has four alignment bytes here, and Boss Nass's
+     * script (ruins, step 17) keeps its switch choice in them. Named so the
+     * compact 32-bit record does not put a pointer there instead. */
+    uint8_t switchDataTail[4];
     kfNode *kungfu;
     int16_t movementMode;
     int16_t movementSpeed;
